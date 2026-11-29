@@ -1,0 +1,292 @@
+import {
+  COLS,
+  ROWS,
+  RULES,
+  ROOM_LABELS,
+  TILE,
+  WORLD_H,
+  WORLD_W,
+  isWallTile,
+  isMaintTile,
+  raycastWall,
+  seekerVisionAt,
+} from '@hideseek/shared';
+import type { Game } from './game';
+import type { Net } from './net';
+
+interface Viewport {
+  scale: number;
+  ox: number;
+  oy: number;
+}
+
+const COLORS = {
+  bg: '#f8fafc',
+  wall: '#1e293b',
+  floor: '#f1f5f9',
+  floorLine: '#e2e8f0',
+  maint: '#fde68a',
+  maintLine: '#fcd34d',
+  seeker: '#ef4444',
+  hider: '#10b981',
+  captured: '#9ca3af',
+  trailOther: '#38bdf8',
+  trailSelf: '#34d399',
+};
+
+/**
+ * Canvas renderer. Vision has NO distance cap: fog is pure wall occlusion
+ * (unlimited DDA rays), so a target any distance away is visible if no wall
+ * blocks the line. Seekers get a dark fog outside their visibility polygon;
+ * hiders see the map under a *thin* fog using the seeker's exact polygon
+ * (bright inside, hazy outside) so they know the seeker's blind spots. The
+ * eagle-eye skill zooms the seeker's camera out (map appears smaller) AND
+ * clears every fog layer in sync, then restores both. Everything is client-side.
+ */
+export class Renderer {
+  private ctx: CanvasRenderingContext2D;
+  private mapLayer: HTMLCanvasElement;
+  private fog: HTMLCanvasElement;
+  private fogCtx: CanvasRenderingContext2D;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+    this.fog = document.createElement('canvas');
+    this.fogCtx = this.fog.getContext('2d')!;
+    this.mapLayer = this.buildMapLayer();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  private resize(): void {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+    this.fog.width = this.canvas.width;
+    this.fog.height = this.canvas.height;
+  }
+
+  private buildMapLayer(): HTMLCanvasElement {
+    const layer = document.createElement('canvas');
+    layer.width = WORLD_W;
+    layer.height = WORLD_H;
+    const ctx = layer.getContext('2d')!;
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS; col++) {
+        const wall = isWallTile(col, row);
+        const maint = isMaintTile(col, row);
+        ctx.fillStyle = wall ? COLORS.wall : maint ? COLORS.maint : COLORS.floor;
+        ctx.fillRect(col * TILE, row * TILE, TILE, TILE);
+        if (!wall) {
+          ctx.strokeStyle = maint ? COLORS.maintLine : COLORS.floorLine;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(col * TILE + 0.5, row * TILE + 0.5, TILE - 1, TILE - 1);
+        }
+      }
+    }
+    ctx.fillStyle = 'rgba(100,116,139,0.45)';
+    ctx.font = '600 22px Inter, "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const label of ROOM_LABELS) {
+      ctx.fillText(label.name, label.x, label.y);
+    }
+    return layer;
+  }
+
+  /**
+   * Both roles share the same follow camera and baseline 1:1 viewport. The
+   * seeker's eagle-eye skill zooms OUT (scale < 1) to reveal a larger area;
+   * the hider's camera stays 1:1 (no fog distance cap either).
+   */
+  private viewport(game: Game, scale: number): Viewport {
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const viewW = cw / scale;
+    const viewH = ch / scale;
+    const pos = game.local;
+    const camX =
+      viewW >= WORLD_W ? (WORLD_W - viewW) / 2 : Math.max(0, Math.min(WORLD_W - viewW, pos.x - viewW / 2));
+    const camY =
+      viewH >= WORLD_H ? (WORLD_H - viewH) / 2 : Math.max(0, Math.min(WORLD_H - viewH, pos.y - viewH / 2));
+    return { scale, ox: -camX * scale, oy: -camY * scale };
+  }
+
+  draw(game: Game, net: Net): void {
+    const snap = net.latest;
+    const me = net.me();
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const now = performance.now();
+    const serverNow = net.serverNow();
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(0, 0, cw, ch);
+    if (!snap) return;
+
+    const meVis = me?.role === 'seeker' ? seekerVisionAt(me.skillUntil, serverNow) : null;
+    const vp = this.viewport(game, meVis ? meVis.zoom : 1);
+    // Screen-constant sizes: at the hider's fit-whole-map zoom, players and
+    // labels would otherwise shrink to a few pixels.
+    const inv = 1 / vp.scale;
+    const drawR = Math.max(RULES.playerRadius, 5 * inv);
+    ctx.setTransform(vp.scale, 0, 0, vp.scale, vp.ox, vp.oy);
+
+    ctx.drawImage(this.mapLayer, 0, 0);
+
+    const playing = snap.round.phase === 'playing';
+
+    // --- trails (hiders only) ---------------------------------------------
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const p of snap.players) {
+      const buffer = game.trails.get(p.id);
+      if (!buffer) continue;
+      const points = buffer.getPoints(now);
+      const color = p.id === net.playerId ? COLORS.trailSelf : COLORS.trailOther;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5 * inv;
+      for (let i = 1; i < points.length; i++) {
+        if (points[i].gap) continue; // never bridge a no-trail suppression gap
+        const age = now - points[i].t;
+        ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(points[i - 1].x, points[i - 1].y);
+        ctx.lineTo(points[i].x, points[i].y);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // --- capture link --------------------------------------------------------
+    if (game.captureTargetId) {
+      const target = snap.players.find((p) => p.id === game.captureTargetId);
+      if (target) {
+        const tv = game.viewOf(target);
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.5 * inv;
+        ctx.beginPath();
+        ctx.moveTo(game.local.x, game.local.y);
+        ctx.lineTo(tv.x, tv.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(tv.x, tv.y, drawR + 7 * inv, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // --- players --------------------------------------------------------------
+    for (const p of snap.players) {
+      const v = game.viewOf(p);
+      const r = drawR;
+      ctx.globalAlpha = p.connected ? 1 : 0.45; // dropped players render ghosted
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = p.captured
+        ? COLORS.captured
+        : p.role === 'seeker'
+          ? COLORS.seeker
+          : COLORS.hider;
+      ctx.fill();
+      if (p.id === net.playerId) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2 * inv;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, r + 3 * inv, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // facing nub
+      ctx.beginPath();
+      ctx.arc(v.x + Math.cos(v.dir) * r, v.y + Math.sin(v.dir) * r, 4 * inv, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fill();
+      if (p.captured) {
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 3 * inv;
+        ctx.beginPath();
+        ctx.moveTo(v.x - 6 * inv, v.y - 6 * inv);
+        ctx.lineTo(v.x + 6 * inv, v.y + 6 * inv);
+        ctx.moveTo(v.x + 6 * inv, v.y - 6 * inv);
+        ctx.lineTo(v.x - 6 * inv, v.y + 6 * inv);
+        ctx.stroke();
+      }
+      // skill-active shimmer
+      if (p.skillUntil > serverNow && !p.captured) {
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = 2 * inv;
+        ctx.setLineDash([4 * inv, 4 * inv]);
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, r + 8 * inv, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = '#334155';
+      ctx.font = `${12 * inv}px Inter, "Segoe UI", "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(p.connected ? p.name : `${p.name}（掉线）`, v.x, v.y - r - 10 * inv);
+      ctx.globalAlpha = 1;
+    }
+
+    // --- fog of war (seeker): wall occlusion only, no distance cap; the
+    // eagle-eye ramp clears it fully while active ---------------------------
+    if (me && meVis && playing && !me.captured) {
+      const alpha = RULES.fogAlpha * meVis.fogFactor;
+      if (alpha > 0.01) {
+        this.drawFog(game.local.x, game.local.y, vp, alpha);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(this.fog, 0, 0);
+      }
+    }
+
+    // --- thin fog (hider): the seeker's exact blind spots, lightly hazed -----
+    // Same unlimited wall-occlusion polygon as the seeker's own fog at a thin
+    // alpha, scaled by the same eagle-eye fog factor so it clears in sync.
+    if (me?.role === 'hider' && playing) {
+      const seeker = snap.players.find((p) => p.role === 'seeker');
+      if (seeker) {
+        const v = seekerVisionAt(seeker.skillUntil, serverNow);
+        const alpha = RULES.hiderThinFogAlpha * v.fogFactor;
+        if (alpha > 0.01) {
+          const sv = game.viewOf(seeker);
+          this.drawFog(sv.x, sv.y, vp, alpha);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(this.fog, 0, 0);
+        }
+      }
+    }
+  }
+
+  /**
+   * Fog = dark overlay with a visibility-polygon hole. Rays are cast against
+   * the wall grid out to the map diagonal (no radius cap), so vision stops only
+   * at walls — a clear line is visible at any distance.
+   */
+  private drawFog(px: number, py: number, vp: Viewport, alpha: number): void {
+    const ctx = this.fogCtx;
+    const cw = this.fog.width;
+    const ch = this.fog.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = `rgba(15,23,42,${alpha})`;
+    ctx.fillRect(0, 0, cw, ch);
+
+    const maxDist = Math.hypot(WORLD_W, WORLD_H);
+    const rays = 180;
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    for (let i = 0; i <= rays; i++) {
+      const angle = (i / rays) * Math.PI * 2;
+      const d = raycastWall(px, py, angle, maxDist);
+      const x = (px + Math.cos(angle) * d) * vp.scale + vp.ox;
+      const y = (py + Math.sin(angle) * d) * vp.scale + vp.oy;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}

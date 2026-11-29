@@ -1,0 +1,141 @@
+import type {
+  ClientMessage,
+  GameEvent,
+  Role,
+  ServerMessage,
+  Snapshot,
+} from '@hideseek/shared';
+
+/**
+ * WebSocket client. Receives the unfiltered full-room snapshot stream and
+ * game events; keeps a smoothed server-clock offset so skill windows and the
+ * round timer line up across clients.
+ */
+export class Net {
+  playerId = '';
+  room = '';
+  latest: Snapshot | null = null;
+  /** False while the socket is down: movement freezes, overlay shows. */
+  online = false;
+  /** Bumped on every welcome so the game resyncs after a reconnect. */
+  epoch = 0;
+  onEvent: (event: GameEvent) => void = () => {};
+  onStatus: (status: 'open' | 'closed' | 'error', message?: string) => void = () => {};
+
+  private ws: WebSocket | null = null;
+  private timeOffset = 0;
+  private pendingRoom = '';
+  private name = '';
+  private preferRole?: Role;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempts = 0;
+  private fatal = false;
+  /** Test-only: floor for the next retry delay, so the disconnected window is
+   * wide enough to observe and screenshot before automatic reconnect fires. */
+  private retryDelayOverrideMs: number | null = null;
+
+  connect(room: string, name: string, preferRole?: Role): void {
+    this.pendingRoom = room;
+    this.name = name;
+    this.preferRole = preferRole;
+    this.fatal = false;
+    this.attempts = 0;
+    this.open();
+  }
+
+  /** Test hook: drop the socket to exercise the reconnect path. An optional
+   * minimum first-retry delay holds the disconnected state longer for capture. */
+  debugDrop(minRetryDelayMs?: number): void {
+    if (minRetryDelayMs != null) this.retryDelayOverrideMs = minRetryDelayMs;
+    this.ws?.close();
+  }
+
+  private open(): void {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const url = `${proto}://${location.hostname}:8080/ws?room=${encodeURIComponent(this.pendingRoom)}`;
+    this.ws = new WebSocket(url);
+    this.ws.onopen = () => {
+      this.online = true;
+      this.send({
+        type: 'join',
+        name: this.name,
+        preferRole: this.preferRole,
+        resumeId: this.playerId || undefined,
+      });
+      this.onStatus('open');
+    };
+    this.ws.onmessage = (ev) => {
+      let msg: ServerMessage;
+      try {
+        msg = JSON.parse(String(ev.data)) as ServerMessage;
+      } catch {
+        return;
+      }
+      if (msg.type === 'welcome') {
+        this.playerId = msg.playerId;
+        this.room = msg.room;
+        this.latest = msg.snapshot;
+        this.timeOffset = msg.snapshot.serverTime - Date.now();
+        this.online = true;
+        this.epoch++;
+        this.attempts = 0;
+        if (this.retryTimer) {
+          clearTimeout(this.retryTimer);
+          this.retryTimer = null;
+        }
+        this.onStatus('open');
+      } else if (msg.type === 'snapshot') {
+        this.latest = msg;
+        const sample = msg.serverTime - Date.now();
+        this.timeOffset = this.timeOffset * 0.9 + sample * 0.1;
+      } else if (msg.type === 'event') {
+        this.onEvent(msg.event);
+      } else if (msg.type === 'error') {
+        // Join rejections while resuming are fatal (grace expired / seat still
+        // live): stop retrying and let the overlay ask for a refresh.
+        if (this.playerId) this.fatal = true;
+        this.onStatus('error', msg.message);
+      }
+    };
+    this.ws.onclose = () => {
+      this.online = false;
+      this.onStatus('closed');
+      if (this.playerId && !this.fatal) this.scheduleRetry();
+    };
+    this.ws.onerror = () => this.onStatus('error', '无法连接服务器');
+  }
+
+  /** Exponential backoff (0.5s → 5s cap) inside the server's grace window. */
+  private scheduleRetry(): void {
+    if (this.retryTimer || this.fatal) return;
+    this.attempts++;
+    if (this.attempts > 20) {
+      this.fatal = true;
+      this.onStatus('error', '自动重连失败，请刷新页面');
+      return;
+    }
+    const base = Math.min(5000, 500 * 2 ** Math.min(this.attempts - 1, 4));
+    const delay =
+      this.retryDelayOverrideMs != null ? Math.max(base, this.retryDelayOverrideMs) : base;
+    this.retryDelayOverrideMs = null;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.open();
+    }, delay);
+  }
+
+  send(msg: ClientMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg));
+    }
+  }
+
+  /** Estimated server clock, ms. */
+  serverNow(): number {
+    return Date.now() + this.timeOffset;
+  }
+
+  me() {
+    return this.latest?.players.find((p) => p.id === this.playerId) ?? null;
+  }
+}

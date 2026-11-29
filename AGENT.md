@@ -1,0 +1,49 @@
+# 项目规则
+
+## 包管理
+
+- **必须使用 pnpm 进行包管理**（安装、添加/移除依赖、运行脚本）。禁止使用 npm / yarn，不要生成 `package-lock.json` 或 `yarn.lock`。
+- 本仓库是 pnpm monorepo，工作区由 `pnpm-workspace.yaml` 定义（`shared` / `server` / `client`）。
+- 常用命令：
+  - 安装依赖：`pnpm install`
+  - 给某个包加依赖：`pnpm --filter @hideseek/server add <pkg>`
+  - 同时启动服务器与客户端：`pnpm dev`
+  - 单元测试：`pnpm test`
+  - 类型检查：`pnpm typecheck`
+  - 自动截图（目视检查）：`pnpm screenshots`（首次需 `pnpm exec playwright install chromium`）
+  - 地图导入（SS14 Saltern，MIT）：`node scripts/import-ss14-map.mjs`，生成 `shared/src/maps/saltern.ts`；许可见 `LICENSE-SS14-MAP.md`
+
+## 网络
+
+- 外网直连失败时按顺序回退：本地代理 `http://127.0.0.1:7892`（curl 加 `-x http://127.0.0.1:7892`）→ 镜像（GitHub raw 用 `https://ghproxy.net/https://raw.githubusercontent.com/...`；Playwright 浏览器用 `PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright`）。
+
+## 目视检查（视觉契约）
+
+改动渲染/HUD/地图后必须重跑截图并逐张目视检查，再交付：
+
+1. `pnpm screenshots`：自动起 `DEBUG_ROLES=1` 服务器 + 客户端，两个机器人（追击者/逃跑者）按脚本走完整局，输出到 `screenshots/`。首次需 `pnpm exec playwright install chromium`；慢网用镜像或 `PLAYWRIGHT_CHANNEL=msedge`。
+2. 逐张检查点：
+   - `00-map-debug.png`（服务器整图渲染）：布局连通、维护通道环路、出生点标记（红=追击者、绿=逃跑者）、无“假地板”孤岛。
+   - `01-start-countdown.png`：开局 3s 大字倒计时；脚本同时断言倒计时期间位置上报被服务器拒收。
+   - `02-hider-view.png` / `03-seeker-fog.png`：两者基线视口尺寸/相机一致；**无视野圆**——迷雾/薄雾只由墙遮挡（视线无距离上限），逃跑者薄雾与追击者盲区一致（多边形内全亮、外薄雾）。
+   - `04-hider-trail.png`：15s 痕迹可见（脚本断言最旧痕迹点年龄 >10.5s，证明窗口不是旧的 10s）。
+   - `05-seeker-trail-in-fog.png`：远距离（远超旧视野半径）但视线通畅时痕迹仍在迷雾洞内可见（证明无距离上限）；距离不足时捕捉键不亮。
+   - `06-hider-skill-no-trail.png`：技能期无新痕迹、旧痕迹自然淡出、按钮“无痕中…”全亮。
+   - `07-hider-trail-gap.png`：技能结束后再移动——新痕迹段与技能前痕迹**断开**，无跨越技能缺口的连接线。
+   - `08-seeker-skill-zoomout.png`：鹰眼保持期——相机拉远 ×3 且**所有迷雾清除**（整图可读、含墙后），无圆。
+   - `09-hider-seeker-skill.png`：逃跑者视角——鹰眼期薄雾同步清除（全亮）、无视野圆、追击者技能光环可见。
+   - `10-seeker-skill-zoomin.png`：收回动画中途——相机渐近、迷雾渐入，无跳变。
+   - `11-seeker-capture-ready.png`：仅距离+视线满足时捕捉键红底发光。
+   - `12-round-end-seeker-win.png`：结算遮罩（白卡片/黑主按钮）。
+   - `13-lobby.png`：游戏外 UI——大厅卡片（白卡片/黑主按钮/键位说明/玩家列表）。
+   - `14-round-end-hider-win.png`：逃跑者胜结算卡片（另一种结算文案）。
+   - `15-reconnect-overlay.png`：断线重连遮罩（自动重连文案）；脚本随后断言重连恢复同一 playerId 与位置。
+3. 手动复核：`pnpm dev` → 两个浏览器窗口同房间号 → 开局观察倒计时锁移动、迷雾、痕迹、技能、捕捉键、结算。
+4. 整图也可随时看 http://localhost:8080/debug/map.png 。
+
+## 前端 UI
+
+- 前端使用 **Tailwind CSS v4**（`@tailwindcss/vite` 插件，样式入口 `client/src/style.css`）。
+- UI 风格参考 https://actrue.sereniblue.com/ ：浅色白底、`rounded-2xl` 卡片 + `gray-200` 细边框、黑色主按钮、Inter 字体、`backdrop-blur` 半透明遮罩。画布地图配色与之保持一致（浅色地板 + 深色墙体）。
+- 动态状态类（`capture-lit` / `skill-ready` / `skill-active` / `badge-*`）定义在 `style.css` 的 `@layer components` 中，由 `main.ts` 切换。
+- 键位约定：功能键 **I / O / P** 为三个语义预留槽——**I = 攻击类**（追击者捕捉）、**O = 逃跑类/技能**（双角色主动技能：逃跑者无痕 / 追击者鹰眼）、**P = 特殊预留**（暂未绑定）；WASD/方向键移动。槽位与角色绑定定义在 `shared/src/input.ts`（`FUNCTION_KEYS` + `ROLE_ABILITIES`），客户端经 `abilityFor(role, code)` 分发，新增技能按语义挂到对应槽，不要散落硬编码按键。加入页、大厅、HUD 底部三处都要有键位说明，改键时三处同步。

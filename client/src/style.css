@@ -1,0 +1,70 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+#game {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Dynamic gameplay states, toggled from main.ts. Visual language follows the
+   Actrue reference: light surfaces, gray-200 borders, rounded-xl, soft shadows. */
+@layer components {
+  /* Base look lives here (not in utilities) so the state classes below can
+     override it — Tailwind v4 utilities would otherwise win over components. */
+  .action-btn {
+    @apply border-gray-200 bg-white text-gray-400;
+  }
+  .action-btn:disabled {
+    @apply opacity-50 cursor-default;
+  }
+  .badge-seeker {
+    @apply bg-red-50 text-red-600 border-red-200;
+  }
+  .badge-hider {
+    @apply bg-emerald-50 text-emerald-600 border-emerald-200;
+  }
+  .capture-lit {
+    @apply bg-red-500 border-red-300 text-white opacity-100;
+    box-shadow: 0 0 24px rgb(239 68 68 / 0.55);
+    animation: capture-pulse 0.8s infinite alternate;
+  }
+  .skill-ready {
+    @apply bg-emerald-50 border-emerald-300 text-emerald-700 opacity-100;
+  }
+  .skill-active {
+    @apply bg-sky-50 border-sky-300 text-sky-700 opacity-100;
+  }
+  .toast {
+    @apply bg-white/95 backdrop-blur-sm border border-gray-200 rounded-lg shadow-sm px-4 py-1.5 text-sm text-gray-800;
+    animation: toast-in 0.15s ease-out;
+  }
+}
+
+@keyframes capture-pulse {
+  from {
+    box-shadow: 0 0 10px rgb(239 68 68 / 0.45);
+  }
+  to {
+    box-shadow: 0 0 28px rgb(239 68 68 / 0.9);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}

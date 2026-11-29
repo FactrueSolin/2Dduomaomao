@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>2D 躲猫猫</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="bg-white text-black antialiased font-sans">
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden absolute inset-0 pointer-events-none z-10">
+      <div
+        id="topbar"
+        class="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-white/95 backdrop-blur-sm border border-gray-200 rounded-2xl shadow-sm px-5 py-2 text-sm"
+      >
+        <span id="roomLabel" class="text-gray-500"></span>
+        <span
+          id="roleBadge"
+          class="font-medium px-3 py-0.5 rounded-full border text-sm"
+        ></span>
+        <span id="timer" class="font-semibold tabular-nums"></span>
+        <span id="aliveCount" class="text-gray-500"></span>
+      </div>
+      <div id="countdown" class="hidden absolute inset-0 flex items-center justify-center pointer-events-none">
+        <span
+          class="text-8xl font-bold text-black/70 tabular-nums drop-shadow-[0_2px_16px_rgba(255,255,255,0.95)]"
+        ></span>
+      </div>
+      <div id="actions" class="absolute bottom-7 left-1/2 -translate-x-1/2 flex gap-3 pointer-events-auto">
+        <button
+          id="skillBtn"
+          class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
+        >
+          无痕技能<small class="text-[11px] font-normal opacity-70">O</small>
+        </button>
+        <button
+          id="seekerSkillBtn"
+          class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
+        >
+          鹰眼视野<small class="text-[11px] font-normal opacity-70">O</small>
+        </button>
+        <button
+          id="captureBtn"
+          class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
+          disabled
+        >
+          捕捉<small class="text-[11px] font-normal opacity-70">I</small>
+        </button>
+      </div>
+      <div id="hint" class="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs text-gray-400">
+        WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能 · P 预留
+      </div>
+    </div>
+
+    <div
+      id="toasts"
+      class="absolute top-16 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none z-20"
+    ></div>
+
+    <div id="join" class="absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 min-w-[360px] flex flex-col items-center gap-4">
+        <div class="w-12 h-12 bg-black rounded-xl flex items-center justify-center">
+          <span class="text-white text-xl font-bold">躲</span>
+        </div>
+        <h1 class="text-3xl font-bold">2D 躲猫猫</h1>
+        <p class="text-sm text-gray-500 text-center leading-relaxed">
+          追击者迷雾视野 · 逃跑者无痕技能 · 实时联机
+        </p>
+        <p class="text-xs text-gray-400 text-center leading-relaxed">
+          WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
+        </p>
+        <label class="flex flex-col gap-1 text-sm text-gray-600 w-full">
+          昵称
+          <input
+            id="nameInput"
+            maxlength="16"
+            placeholder="你的昵称"
+            class="border border-gray-300 rounded-lg px-3 py-2 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 transition"
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-sm text-gray-600 w-full">
+          房间号
+          <input
+            id="roomInput"
+            maxlength="16"
+            placeholder="1"
+            class="border border-gray-300 rounded-lg px-3 py-2 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 transition"
+          />
+        </label>
+        <button
+          id="joinBtn"
+          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          加入房间
+        </button>
+      </div>
+    </div>
+
+    <div id="lobby" class="hidden absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 min-w-[360px] flex flex-col items-center gap-4">
+        <h2 class="text-xl font-bold">大厅 <span id="lobbyRoom" class="text-gray-400 font-medium"></span></h2>
+        <ul id="playerList" class="w-full flex flex-col gap-1.5 list-none"></ul>
+        <button
+          id="startBtn"
+          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+        >
+          开始游戏
+        </button>
+        <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者</p>
+        <p class="text-xs text-gray-400 text-center leading-relaxed">
+          WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
+        </p>
+      </div>
+    </div>
+
+    <div id="ended" class="hidden absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 min-w-[360px] flex flex-col items-center gap-4">
+        <h2 id="resultTitle" class="text-3xl font-bold"></h2>
+        <p id="resultDetail" class="text-sm text-gray-500 text-center leading-relaxed"></p>
+        <button
+          id="againBtn"
+          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+        >
+          再来一局
+        </button>
+        <button
+          id="lobbyBtn"
+          class="border border-gray-300 text-gray-700 rounded-xl px-6 py-2.5 font-medium hover:bg-gray-50 transition-colors cursor-pointer"
+        >
+          返回大厅
+        </button>
+      </div>
+    </div>
+
+    <div id="disconnect" class="hidden absolute inset-0 z-40 flex items-center justify-center bg-white/60 backdrop-blur-sm">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 min-w-[360px] flex flex-col items-center gap-4">
+        <h2 class="text-xl font-bold">连接已断开</h2>
+        <p id="disconnectDetail" class="text-sm text-gray-500 text-center leading-relaxed">
+          正在自动重连…（30 秒内恢复可保留角色与位置）
+        </p>
+        <button
+          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+          onclick="location.reload()"
+        >
+          立即刷新
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
