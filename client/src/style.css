@@ -51,6 +51,10 @@ body {
     @apply bg-white/95 backdrop-blur-sm border border-gray-200 rounded-lg shadow-sm px-4 py-1.5 text-sm text-gray-800;
     animation: toast-in 0.15s ease-out;
   }
+  /* Keyboard key cap in the help page's controls list. */
+  .keycap {
+    @apply inline-flex items-center justify-center min-w-[1.6rem] px-1.5 py-0.5 border border-gray-300 rounded-md bg-gray-50 text-gray-700 text-xs font-semibold font-mono;
+  }
 }
 
 @keyframes capture-pulse {

@@ -9,7 +9,7 @@ pnpm install
 pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localhost:5173
 ```
 
-浏览器打开 http://localhost:5173 ，输入昵称和房间号加入；同一房间号即同一局。至少 2 人可开局。
+浏览器打开 http://localhost:5173 ，输入昵称和房间号加入；同一房间号即同一局。至少 2 人可开局。页面顶部 header 提供「游戏说明」（玩家向操作/技能指南）与 GitHub 仓库链接。
 
 ## 玩法
 
@@ -20,7 +20,7 @@ pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localho
 - **回合**：180s。抓完所有逃跑者则追击者胜，时间到仍有逃跑者存活则逃跑者胜。
 - **出生距离 invariant**：逃跑者出生点按“离追击者最远优先”分配，规则常量 `minSpawnDistancePx = 600`（30 格）保证任何逃跑者出生点与追击者出生点距离 ≥600px；单测对当前地图与 6 人满房分配双重断言。
 - **断线重连**：掉线保留席位 30s（`reconnectGraceMs`），客户端指数退避自动重连（0.5s→5s），重连恢复同一 playerId/角色/位置；宽限到期才移除并结算（追击者到期判逃跑者胜，最后一名逃跑者到期判追击者胜）。掉线期间角色冻结、渲染半透明加“（掉线）”后缀，仍可被捕捉（熟人局决策，见架构节）。
-- 操作：WASD / 方向键移动；功能键 **I / O / P** 是三个语义预留槽（定义于 `shared/src/input.ts` 的 `FUNCTION_KEYS` + `ROLE_ABILITIES`）——**I = 攻击类**（追击者捕捉）、**O = 逃跑类/技能**（双角色主动技能：逃跑者无痕 / 追击者鹰眼）、**P = 特殊预留**（暂未绑定，留给后续技能）。新增技能按语义挂到对应槽，不散落硬编码按键。键位说明在加入页、大厅、HUD 三处可见。
+- 操作：WASD / 方向键移动；功能键 **I / O / P** 是三个语义预留槽（定义于 `shared/src/input.ts` 的 `FUNCTION_KEYS` + `ROLE_ABILITIES`）——**I = 攻击类**（追击者捕捉）、**O = 逃跑类/技能**（双角色主动技能：逃跑者无痕 / 追击者鹰眼）、**P = 特殊预留**（暂未绑定，留给后续技能）。新增技能按语义挂到对应槽，不散落硬编码按键。键位说明在加入页、大厅、HUD、游戏说明页（header「游戏说明」打开，内容见 `client/src/help.ts`）四处可见。
 
 ## 地图
 
@@ -45,7 +45,7 @@ pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localho
 ```bash
 pnpm test           # 规则/几何/地图连通性/痕迹单测（vitest）
 pnpm typecheck      # 三个包的 tsc 严格检查
-pnpm screenshots    # Playwright 自动对局截图 16 张到 screenshots/（首次需 pnpm exec playwright install chromium）
+pnpm screenshots    # Playwright 自动对局截图 21 张到 screenshots/（首次需 pnpm exec playwright install chromium）
 ```
 
 另有整图调试渲染：服务器运行时访问 http://localhost:8080/debug/map.png 。

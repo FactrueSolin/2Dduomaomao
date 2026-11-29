@@ -369,6 +369,36 @@ async function main() {
   if (created.hostId !== created.playerId) throw new Error('creator must be host');
   await sleep(200);
   await shot(creator, '19-created-room.png');
+
+  // 20: player-facing help page — the header opens it, Esc closes it, and it
+  // documents both skills. A taller viewport captures the whole card in one
+  // shot; the gameplay shots keep the shared 1280x800 baseline.
+  const githubHref = await creator.evaluate(() => document.getElementById('githubLink').href);
+  if (githubHref !== 'https://github.com/FactrueSolin/2Dduomaomao') {
+    throw new Error(`header GitHub link points elsewhere: ${githubHref}`);
+  }
+  await creator.click('#helpBtn');
+  await waitUntil(
+    creator,
+    () => !document.getElementById('help').classList.contains('hidden'),
+    'help page opens',
+  );
+  const helpText = await creator.evaluate(
+    () => document.getElementById('helpContent').textContent,
+  );
+  if (!helpText.includes('无痕') || !helpText.includes('鹰眼')) {
+    throw new Error('help page must document both skills');
+  }
+  await creator.setViewportSize({ width: 1280, height: 1100 });
+  await sleep(200);
+  await shot(creator, '20-help.png');
+  await creator.setViewportSize({ width: 1280, height: 800 });
+  await creator.keyboard.press('Escape');
+  await waitUntil(
+    creator,
+    () => document.getElementById('help').classList.contains('hidden'),
+    'help closes on Esc',
+  );
   // Nickname persistence: the chosen name is stored and auto-fills a fresh
   // join card (same browser context) until the user edits it again.
   const savedName = await creator.evaluate(() => localStorage.getItem('hideseek.name'));

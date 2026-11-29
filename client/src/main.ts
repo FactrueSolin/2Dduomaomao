@@ -2,6 +2,7 @@ import { hasLineOfSight, type GameEvent, type Role } from '@hideseek/shared';
 import { Net } from './net';
 import { Game } from './game';
 import { Renderer } from './render';
+import { renderHelp } from './help';
 
 declare global {
   interface Window {
@@ -42,6 +43,8 @@ const seekerSkillBtn = $<HTMLButtonElement>('seekerSkillBtn');
 const captureBtn = $<HTMLButtonElement>('captureBtn');
 const playerList = $<HTMLUListElement>('playerList');
 const toasts = $('toasts');
+const helpOverlay = $('help');
+const helpBtn = $<HTMLButtonElement>('helpBtn');
 
 const params = new URLSearchParams(location.search);
 const net = new Net();
@@ -232,6 +235,23 @@ lobbyBtn.addEventListener('click', () => net.send({ type: 'toLobby' }));
 skillBtn.addEventListener('click', () => game.useSkill());
 seekerSkillBtn.addEventListener('click', () => game.useSkill());
 captureBtn.addEventListener('click', () => game.action());
+
+// Help page (player-facing guide): header button opens it; Esc / backdrop /
+// close buttons dismiss it. While open, game keys are blocked (see Game).
+renderHelp($('helpContent'));
+function setHelp(open: boolean): void {
+  helpOverlay.classList.toggle('hidden', !open);
+  game.setInputBlocked(open);
+}
+helpBtn.addEventListener('click', () => setHelp(true));
+$<HTMLButtonElement>('helpCloseBtn').addEventListener('click', () => setHelp(false));
+$<HTMLButtonElement>('helpOkBtn').addEventListener('click', () => setHelp(false));
+helpOverlay.addEventListener('click', (e) => {
+  if (e.target === helpOverlay) setHelp(false);
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !helpOverlay.classList.contains('hidden')) setHelp(false);
+});
 
 // URL-driven auto join is for the screenshot bots (they pass a name). Invite
 // links carry only the room: the join card opens with the saved nickname

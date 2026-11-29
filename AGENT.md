@@ -42,7 +42,8 @@
    - `17-kicked-overlay.png`：房主点「踢出」后——被踢者回到加入页（toast 含“移出房间”、可一键重新加入，非永久封禁），房间列表即时移除该成员；脚本断言非房主看不到踢出按钮、被踢者可重新加入。成员亦可用「退出房间」主动退出（同样回到加入页）。
    - `18-join-create.png`：加入页——黑色「加入房间」与白底「创建房间」并排，下方房主说明文案。
    - `19-created-room.png`：点「创建房间」后进入随机 6 位房间号的新大厅，创建者为房主（脚本断言房间号格式与 hostId）。
-3. 手动复核：`pnpm dev` → 两个浏览器窗口同房间号 → 开局观察倒计时锁移动、迷雾、痕迹、技能、捕捉键、结算；另验证创建房间→复制邀请链接→新窗口预填房间号/昵称后加入→成员主动退出→房主踢人→被踢者重新加入→房主掉线后房主转移。
+   - `20-help.png`：游戏说明页——header「游戏说明」打开的玩家向指南（操作/技能/回合流程，数值取自 `RULES`）；脚本断言 header GitHub 链接指向仓库、说明含双技能文案、Esc 可关闭。此 shot 临时用 1280×1100 视口拍全卡片，其余截图保持 1280×800 基线。
+3. 手动复核：`pnpm dev` → 两个浏览器窗口同房间号 → 开局观察倒计时锁移动、迷雾、痕迹、技能、捕捉键、结算；另验证创建房间→复制邀请链接→新窗口预填房间号/昵称后加入→成员主动退出→房主踢人→被踢者重新加入→房主掉线后房主转移；header「游戏说明」打开/关闭（Esc/遮罩/按钮）正常，说明页打开时游戏按键不生效。
 4. 整图也可随时看 http://localhost:8080/debug/map.png 。
 
 ## 前端 UI
@@ -50,5 +51,8 @@
 - 前端使用 **Tailwind CSS v4**（`@tailwindcss/vite` 插件，样式入口 `client/src/style.css`）。
 - UI 风格参考 https://actrue.sereniblue.com/ ：浅色白底、`rounded-2xl` 卡片 + `gray-200` 细边框、黑色主按钮、Inter 字体、`backdrop-blur` 半透明遮罩。画布地图配色与之保持一致（浅色地板 + 深色墙体）。
 - 动态状态类（`capture-lit` / `skill-ready` / `skill-active` / `badge-*`）定义在 `style.css` 的 `@layer components` 中，由 `main.ts` 切换。
+- 常驻 header（`index.html` `#appHeader`）：logo + 标题 + 「游戏说明」按钮 + GitHub 仓库链接（https://github.com/FactrueSolin/2Dduomaomao ，新标签页打开）。HUD 顶栏/toast 已下移避开 header（`top-16` / `top-28`），画布仍全屏铺满，相机/视口基线不变。
+- 品牌图标：`client/public/favicon.svg`（矢量）+ `favicon.png`（32×32 回退，由同一 SVG 光栅化），与 header logo 同造型（黑圆角方 + 白「躲」）；改 logo 时两者同步。
+- **游戏说明页（玩家向游玩指南）**：header「游戏说明」打开 `#help` 遮罩，内容在 `client/src/help.ts` 渲染——介绍操作方式、双角色目标、技能（无痕/鹰眼）与回合流程，不写架构细节。数值与键位标签从 `RULES` / `FUNCTION_KEYS` 派生，调参自动同步；**玩法更新（规则、技能、键位、回合流程等）时必须同步更新游戏说明页的文案与结构**，并重跑 `pnpm screenshots` 目视检查 `20-help.png`。说明页打开期间游戏按键被屏蔽（`Game.setInputBlocked`），Esc/点击遮罩/关闭按钮可关闭。
 - 房间管理：首位加入者为房主（`Snapshot.hostId`，服务器权威），房主离开/掉线超时后按加入顺序转移；成员可主动退出（`leave`），房主可踢人（`kick`，仅房主）。踢人/退出都立即释放座位并经 `removed` 消息回到加入页、可重新加入（非永久封禁）；仅重连拒收用 `fatal` 停止自动重连。邀请链接契约为 `?room=CODE`（预填房间号，昵称从 localStorage 自动回填，受邀者手动确认后加入）；创建房间按钮生成随机 6 位码后走同一 join 流程。昵称持久化：用户自设昵称存于 localStorage（`hideseek.name`），自动回填所有昵称输入框，直到下次编辑。
-- 键位约定：功能键 **I / O / P** 为三个语义预留槽——**I = 攻击类**（追击者捕捉）、**O = 逃跑类/技能**（双角色主动技能：逃跑者无痕 / 追击者鹰眼）、**P = 特殊预留**（暂未绑定）；WASD/方向键移动。槽位与角色绑定定义在 `shared/src/input.ts`（`FUNCTION_KEYS` + `ROLE_ABILITIES`），客户端经 `abilityFor(role, code)` 分发，新增技能按语义挂到对应槽，不要散落硬编码按键。加入页、大厅、HUD 底部三处都要有键位说明，改键时三处同步。
+- 键位约定：功能键 **I / O / P** 为三个语义预留槽——**I = 攻击类**（追击者捕捉）、**O = 逃跑类/技能**（双角色主动技能：逃跑者无痕 / 追击者鹰眼）、**P = 特殊预留**（暂未绑定）；WASD/方向键移动。槽位与角色绑定定义在 `shared/src/input.ts`（`FUNCTION_KEYS` + `ROLE_ABILITIES`），客户端经 `abilityFor(role, code)` 分发，新增技能按语义挂到对应槽，不要散落硬编码按键。加入页、大厅、HUD 底部、游戏说明页四处都要有键位说明，改键时四处同步。

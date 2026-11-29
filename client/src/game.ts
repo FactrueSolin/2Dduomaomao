@@ -31,6 +31,7 @@ export class Game {
   captureTargetId: string | null = null;
 
   private keys = new Set<string>();
+  private inputBlocked = false;
   private sendAccum = 0;
   private lastRoundId = -1;
   private lastPhase = '';
@@ -38,6 +39,7 @@ export class Game {
 
   constructor(private net: Net) {
     window.addEventListener('keydown', (e) => {
+      if (this.inputBlocked) return;
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
@@ -54,6 +56,13 @@ export class Game {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** A UI modal (help page) owns the keyboard: game keys are ignored while
+   * open, and held keys are dropped so the player coasts to a stop. */
+  setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    if (blocked) this.keys.clear();
   }
 
   /** I (attack slot) / on-screen button: capture (seeker only). */
@@ -112,10 +121,12 @@ export class Game {
     if (playing && !me.captured && unlocked) {
       let ix = 0;
       let iy = 0;
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+      if (!this.inputBlocked) {
+        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
+        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+      }
       this.vel = stepVelocity(this.vel, ix, iy, dt, me.role);
       const moved = moveWithCollision(
         this.local.x,
