@@ -6,6 +6,7 @@ import {
   TILE,
   WORLD_H,
   WORLD_W,
+  hasLineOfSight,
   isWallTile,
   isMaintTile,
   raycastWall,
@@ -41,7 +42,9 @@ const COLORS = {
  * hiders see the map under a *thin* fog using the seeker's exact polygon
  * (bright inside, hazy outside) so they know the seeker's blind spots. The
  * eagle-eye skill zooms the seeker's camera out (map appears smaller) AND
- * clears every fog layer in sync, then restores both. Everything is client-side.
+ * clears every fog layer in sync, then restores both. Hiders and their trails
+ * are culled wherever the seeker has no line of sight, and fade back in as
+ * eagle-eye clears the fog. Everything is client-side.
  */
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -137,6 +140,17 @@ export class Renderer {
 
     const playing = snap.round.phase === 'playing';
 
+    // Hider entities (players + trails) are invisible inside the seeker's fog:
+    // only a clear wall-occlusion line of sight reveals them. Eagle-eye clears
+    // the fog, so occluded entities fade back in sync with it (reveal goes
+    // 0 -> 1 as fogFactor goes 1 -> 0). Outside the seeker's fog everything
+    // renders normally (hider thin fog stays translucent, settlement is clear).
+    const seekerFog =
+      me && me.role === 'seeker' && playing && !me.captured ? meVis : null;
+    const reveal = seekerFog ? 1 - seekerFog.fogFactor : 1;
+    const cullHiders = !!seekerFog && reveal < 0.99;
+    const eye = game.local;
+
     // --- trails (hiders only) ---------------------------------------------
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -144,13 +158,19 @@ export class Renderer {
       const buffer = game.trails.get(p.id);
       if (!buffer) continue;
       const points = buffer.getPoints(now);
+      // Per-point line of sight from the seeker. A segment draws when either
+      // endpoint is visible, so the trail runs right up to the fog boundary;
+      // fully occluded segments fade with the eagle-eye reveal instead.
+      const vis = cullHiders ? points.map((pt) => hasLineOfSight(eye, pt)) : null;
       const color = p.id === net.playerId ? COLORS.trailSelf : COLORS.trailOther;
       ctx.strokeStyle = color;
       ctx.lineWidth = 5 * inv;
       for (let i = 1; i < points.length; i++) {
         if (points[i].gap) continue; // never bridge a no-trail suppression gap
+        const factor = !vis || vis[i - 1] || vis[i] ? 1 : reveal;
+        if (factor <= 0.01) continue; // fog-hidden: skip the stroke entirely
         const age = now - points[i].t;
-        ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8;
+        ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8 * factor;
         ctx.beginPath();
         ctx.moveTo(points[i - 1].x, points[i - 1].y);
         ctx.lineTo(points[i].x, points[i].y);
@@ -180,7 +200,12 @@ export class Renderer {
     for (const p of snap.players) {
       const v = game.viewOf(p);
       const r = drawR;
-      ctx.globalAlpha = p.connected ? 1 : 0.45; // dropped players render ghosted
+      let alpha = p.connected ? 1 : 0.45; // dropped players render ghosted
+      if (cullHiders && p.role === 'hider') {
+        alpha *= hasLineOfSight(eye, v) ? 1 : reveal;
+        if (alpha <= 0.01) continue; // fog-hidden: draw nothing (label included)
+      }
+      ctx.globalAlpha = alpha;
       ctx.beginPath();
       ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
       ctx.fillStyle = p.captured
