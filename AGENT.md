@@ -19,7 +19,7 @@
 
 ## 目视检查（视觉契约）
 
-改动渲染/HUD/地图后必须重跑截图并逐张目视检查，再交付：
+改动渲染/HUD/地图后必须重跑截图并逐张目视检查，再交付。`screenshots/` 由 git 追踪（不再 ignore）并用于 README「游戏截图」展示：目视检查通过后把更新后的截图一并提交；README 引用的截图文件名/画面变化时同步更新 README。
 
 1. `pnpm screenshots`：自动起 `DEBUG_ROLES=1` 服务器 + 客户端，两个机器人（追击者/逃跑者）按脚本走完整局，输出到 `screenshots/`。首次需 `pnpm exec playwright install chromium`；慢网用镜像或 `PLAYWRIGHT_CHANNEL=msedge`。
 2. 逐张检查点：

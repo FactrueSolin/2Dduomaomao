@@ -2,6 +2,24 @@
 
 2D 多人联机躲猫猫游戏（**地图布局**参考鹅鸭杀、复用 SS14 Saltern 结构；玩法为原创，与鹅鸭杀无关）。pnpm monorepo：`shared`（规则/地图/协议）、`server`（Node + ws 瘦服务器）、`client`（Vite + Canvas + Tailwind v4）。
 
+## 游戏截图
+
+以下均为 `pnpm screenshots` 自动对局实拍（Playwright 驱动两个机器人走完整局，详见「检查」节）：
+
+| 追击者：迷雾只由墙遮挡，无视野圆 | 逃跑者：薄雾与追击者盲区完全一致 |
+| :---: | :---: |
+| ![追击者迷雾视野](screenshots/03-seeker-fog.png) | ![逃跑者薄雾视角](screenshots/02-hider-view.png) |
+| **逃跑者：移动留下最近 15s 痕迹** | **追击者：视线通畅时远距离也能看到痕迹** |
+| ![逃跑者痕迹](screenshots/04-hider-trail.png) | ![迷雾中的痕迹](screenshots/05-seeker-trail-in-fog.png) |
+| **追击者「鹰眼」：清除全部迷雾 + 相机拉远 ×3** | **靠近且视线内时捕捉键亮起（I 捕捉）** |
+| ![鹰眼技能](screenshots/08-seeker-skill-zoomout.png) | ![捕捉就绪](screenshots/11-seeker-capture-ready.png) |
+| **回合结算** | **大厅：房主管理 / 邀请链接** |
+| ![回合结算](screenshots/12-round-end-seeker-win.png) | ![大厅](screenshots/13-lobby.png) |
+
+整图渲染（SS14 Saltern 空间站结构，160×96 瓦片；红点 = 追击者出生点，绿点 = 逃跑者出生点，黄色 = 维护暗道）：
+
+![Saltern 整图](screenshots/00-map-debug.png)
+
 ## 运行
 
 ```bash
@@ -47,6 +65,8 @@ pnpm test           # 规则/几何/地图连通性/痕迹单测（vitest）
 pnpm typecheck      # 三个包的 tsc 严格检查
 pnpm screenshots    # Playwright 自动对局截图 21 张到 screenshots/（首次需 pnpm exec playwright install chromium）
 ```
+
+`screenshots/` 由 git 追踪并用于上方 README 展示：改动渲染/HUD/地图后重跑截图、目视检查，并把更新后的截图一并提交。
 
 另有整图调试渲染：服务器运行时访问 http://localhost:8080/debug/map.png 。
 
