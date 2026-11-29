@@ -29,9 +29,12 @@ const lobbyOverlay = $('lobby');
 const endedOverlay = $('ended');
 const disconnectOverlay = $('disconnect');
 const joinBtn = $<HTMLButtonElement>('joinBtn');
+const createBtn = $<HTMLButtonElement>('createBtn');
 const nameInput = $<HTMLInputElement>('nameInput');
 const roomInput = $<HTMLInputElement>('roomInput');
 const startBtn = $<HTMLButtonElement>('startBtn');
+const inviteBtn = $<HTMLButtonElement>('inviteBtn');
+const leaveBtn = $<HTMLButtonElement>('leaveBtn');
 const againBtn = $<HTMLButtonElement>('againBtn');
 const lobbyBtn = $<HTMLButtonElement>('lobbyBtn');
 const skillBtn = $<HTMLButtonElement>('skillBtn');
@@ -57,6 +60,58 @@ function nameOf(id: string): string {
   return net.latest?.players.find((p) => p.id === id)?.name ?? '???';
 }
 
+/** Clipboard API needs a secure context; LAN play over plain http falls back
+ * to the legacy execCommand path. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Unambiguous lowercase alphabet (no i/l/o/0/1), 6 chars ≈ 887M codes. */
+function randomRoomCode(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+}
+
+/** The user's chosen nickname persists across sessions and auto-fills every
+ * name field until they edit it again. Only explicit user input is stored. */
+const NAME_KEY = 'hideseek.name';
+function loadName(): string {
+  try {
+    return localStorage.getItem(NAME_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+function saveName(name: string): void {
+  try {
+    localStorage.setItem(NAME_KEY, name);
+  } catch {
+    // storage unavailable (e.g. private mode): persistence is best-effort
+  }
+}
+
 net.onEvent = (event: GameEvent) => {
   switch (event.type) {
     case 'capture':
@@ -80,6 +135,9 @@ net.onEvent = (event: GameEvent) => {
     case 'player_left':
       toast(`「${nameOf(event.playerId)}」离开了房间`);
       break;
+    case 'player_kicked':
+      toast(`「${nameOf(event.playerId)}」被房主移出房间`);
+      break;
     case 'player_disconnected':
       toast(`「${nameOf(event.playerId)}」掉线，30 秒内可重连`);
       break;
@@ -94,9 +152,13 @@ net.onStatus = (status, message) => {
     disconnectOverlay.classList.add('hidden');
     $('disconnectDetail').textContent = '正在自动重连…（30 秒内恢复可保留角色与位置）';
   }
+  if (status === 'removed') {
+    // Kicked / left: return to the join screen (rejoinable), not a fatal block.
+    showJoin(message);
+  }
   if (status === 'error' && message) {
     toast(message);
-    if (net.playerId) {
+    if (net.playerId && net.fatal) {
       $('disconnectDetail').textContent = `${message}（自动重连已停止，请刷新）`;
     }
   }
@@ -106,30 +168,75 @@ net.onStatus = (status, message) => {
   if ((status === 'error' || status === 'closed') && !net.playerId) {
     joinBtn.disabled = false;
     joinBtn.textContent = '加入房间';
+    createBtn.disabled = false;
   }
 };
 
+/** Reset all in-game overlays back to the join card (after leave / kick). */
+function showJoin(message?: string): void {
+  joinOverlay.classList.remove('hidden');
+  lobbyOverlay.classList.add('hidden');
+  endedOverlay.classList.add('hidden');
+  hud.classList.add('hidden');
+  disconnectOverlay.classList.add('hidden');
+  joinBtn.disabled = false;
+  joinBtn.textContent = '加入房间';
+  createBtn.disabled = false;
+  lastPlayerSig = '';
+  lastHostId = null;
+  if (message) toast(message);
+}
+
 function join(): void {
-  const name = nameInput.value.trim() || `玩家${Math.floor(Math.random() * 900 + 100)}`;
+  const typed = nameInput.value.trim();
+  if (typed) saveName(typed);
+  const name = typed || `玩家${Math.floor(Math.random() * 900 + 100)}`;
   const room = roomInput.value.trim() || '1';
   joinBtn.disabled = true;
+  createBtn.disabled = true;
   joinBtn.textContent = '连接中…';
   const preferRole = params.get('role') as Role | null;
   net.connect(room, name, preferRole ?? undefined);
 }
 
+/** Create = join a freshly generated code; the server seats the first joiner
+ * as host, so no extra round-trip is needed. */
+function createRoom(): void {
+  roomInput.value = randomRoomCode();
+  join();
+}
+
 joinBtn.addEventListener('click', join);
+createBtn.addEventListener('click', createRoom);
 roomInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
 nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
 startBtn.addEventListener('click', () => net.send({ type: 'start' }));
+leaveBtn.addEventListener('click', () => net.send({ type: 'leave' }));
+inviteBtn.addEventListener('click', async () => {
+  const room = net.latest?.room;
+  if (!room) return;
+  const url = new URL(location.href);
+  // Invite links prefill the room (and the saved nickname on load); the invitee
+  // confirms/sets their name and clicks join — no auto-generated identity.
+  url.search = `?room=${encodeURIComponent(room)}`;
+  url.hash = '';
+  const link = url.toString();
+  if (await copyText(link)) {
+    toast('邀请链接已复制，好友打开后填名即可进房');
+  } else {
+    window.prompt('自动复制失败，请手动复制邀请链接：', link);
+  }
+});
 againBtn.addEventListener('click', () => net.send({ type: 'start' }));
 lobbyBtn.addEventListener('click', () => net.send({ type: 'toLobby' }));
 skillBtn.addEventListener('click', () => game.useSkill());
 seekerSkillBtn.addEventListener('click', () => game.useSkill());
 captureBtn.addEventListener('click', () => game.action());
 
-// URL-driven auto join, used by the screenshot bots.
-nameInput.value = params.get('name') ?? '';
+// URL-driven auto join is for the screenshot bots (they pass a name). Invite
+// links carry only the room: the join card opens with the saved nickname
+// prefilled so the invitee sets their name manually before joining.
+nameInput.value = params.get('name') ?? loadName();
 roomInput.value = params.get('room') ?? '1';
 if (params.get('auto') === '1' && params.get('name')) join();
 
@@ -146,6 +253,8 @@ if (params.get('test') === '1') {
     toLobby: () => net.send({ type: 'toLobby' }),
     state: () => ({
       playerId: net.playerId,
+      room: net.room,
+      hostId: net.latest?.hostId,
       phase: net.latest?.round.phase,
       roundId: net.latest?.round.roundId,
       me: net.me(),
@@ -163,11 +272,18 @@ if (params.get('test') === '1') {
 }
 
 let lastPlayerSig = '';
+let lastHostId: string | null = null;
 
 function updateHud(): void {
   const snap = net.latest;
   const me = net.me();
   if (!snap || !me) return;
+
+  // Host transfer (previous host left / was removed): announce the new host.
+  if (snap.hostId !== lastHostId) {
+    if (lastHostId && snap.hostId) toast(`「${nameOf(snap.hostId)}」成为新房主`);
+    lastHostId = snap.hostId;
+  }
 
   const phase = snap.round.phase;
   joinOverlay.classList.toggle('hidden', true);
@@ -179,14 +295,43 @@ function updateHud(): void {
   $('lobbyRoom').textContent = `· ${snap.room}`;
 
   if (phase === 'lobby') {
-    const sig = snap.players.map((p) => p.id + p.name).join('|');
+    const iAmHost = snap.hostId === me.id;
+    const sig =
+      snap.players.map((p) => `${p.id}:${p.name}:${p.connected}`).join('|') + `#${snap.hostId}`;
     if (sig !== lastPlayerSig) {
       lastPlayerSig = sig;
       playerList.innerHTML = '';
       for (const p of snap.players) {
         const li = document.createElement('li');
-        const suffix = !p.connected ? '（掉线）' : p.id === me.id ? '（你）' : '';
-        li.textContent = p.name + suffix;
+        li.className =
+          'flex items-center gap-2 border border-gray-200 rounded-xl px-3 py-2 text-sm';
+        const name = document.createElement('span');
+        name.className = 'font-medium truncate';
+        name.textContent = p.name;
+        li.appendChild(name);
+        if (p.id === me.id || !p.connected) {
+          const suffix = document.createElement('span');
+          suffix.className = 'text-xs text-gray-400 shrink-0';
+          suffix.textContent =
+            (p.id === me.id ? '（你）' : '') + (!p.connected ? '（掉线）' : '');
+          li.appendChild(suffix);
+        }
+        if (p.id === snap.hostId) {
+          const hostBadge = document.createElement('span');
+          hostBadge.className =
+            'text-[11px] font-medium bg-black text-white rounded-full px-2 py-0.5 shrink-0';
+          hostBadge.textContent = '房主';
+          li.appendChild(hostBadge);
+        }
+        if (iAmHost && p.id !== me.id) {
+          const kick = document.createElement('button');
+          kick.className =
+            'ml-auto text-xs text-gray-500 border border-gray-200 rounded-lg px-2.5 py-1 hover:text-red-600 hover:border-red-300 transition-colors cursor-pointer shrink-0';
+          kick.textContent = '踢出';
+          kick.dataset.kickId = p.id;
+          kick.addEventListener('click', () => net.send({ type: 'kick', targetId: p.id }));
+          li.appendChild(kick);
+        }
         playerList.appendChild(li);
       }
     }

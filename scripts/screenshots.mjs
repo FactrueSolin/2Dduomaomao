@@ -93,6 +93,68 @@ async function main() {
   await sleep(300);
   await shot(seeker, '13-lobby.png');
 
+  // 16: invite link — the host copies it; a fresh page opens the link with the
+  // room prefilled (no auto-join), the invitee confirms their name and joins.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: new URL(base).origin,
+  });
+  await seeker.click('#inviteBtn');
+  const inviteUrl = await seeker.evaluate(() => navigator.clipboard.readText());
+  if (!inviteUrl.includes('room=shot') || inviteUrl.includes('auto=1')) {
+    throw new Error(`invite link must prefill room without auto-join: ${inviteUrl}`);
+  }
+  const joinVisible = () =>
+    !document.getElementById('join').classList.contains('hidden');
+  const invitee = await context.newPage();
+  await invitee.goto(`${inviteUrl}&name=受邀Bot&test=1`);
+  await waitUntil(invitee, joinVisible, 'invite link opens join card');
+  const prefilled = await invitee.evaluate(() => document.getElementById('nameInput').value);
+  if (prefilled !== '受邀Bot') throw new Error('invite link did not prefill the name field');
+  await invitee.click('#joinBtn');
+  await waitUntil(invitee, joined, 'invitee joined via link');
+  await waitUntil(seeker, () => window.__test.state().players.length === 3, 'host sees invitee');
+  const seekerId = await seeker.evaluate(() => window.__test.state().playerId);
+  const inviteeSeat = await invitee.evaluate(() => window.__test.state());
+  if (inviteeSeat.hostId !== seekerId || inviteeSeat.playerId === inviteeSeat.hostId) {
+    throw new Error('invitee must join as a member, not host');
+  }
+  await sleep(300);
+  await shot(seeker, '16-invite-lobby.png');
+
+  // Member voluntary leave: the invitee exits to the join card, the seat frees,
+  // then they rejoin — proving leave is self-service and reversible.
+  await invitee.click('#leaveBtn');
+  await waitUntil(invitee, joinVisible, 'invitee left to join card');
+  await waitUntil(seeker, () => window.__test.state().players.length === 2, 'host sees leave');
+  await invitee.click('#joinBtn');
+  await waitUntil(seeker, () => window.__test.state().players.length === 3, 'invitee rejoined');
+
+  // 17: host kicks the invitee — the seat frees at once and the kicked page
+  // returns to the join card (rejoinable), NOT a permanent fatal block.
+  const kickInvitee = async () => {
+    const id = await seeker.evaluate(
+      () => window.__test.state().players.find((p) => p.name === '受邀Bot').id,
+    );
+    await seeker.click(`[data-kick-id="${id}"]`);
+    await waitUntil(seeker, () => window.__test.state().players.length === 2, 'invitee kicked');
+  };
+  await kickInvitee();
+  await waitUntil(hider, () => window.__test.state().players.length === 2, 'member sees kick');
+  await sleep(200);
+  const memberKickBtns = await hider.evaluate(
+    () => document.querySelectorAll('[data-kick-id]').length,
+  );
+  if (memberKickBtns !== 0) throw new Error('non-host must not see kick buttons');
+  await waitUntil(invitee, joinVisible, 'kicked invitee back at join card');
+  const kickToast = await invitee.evaluate(() => document.getElementById('toasts').textContent);
+  if (!kickToast.includes('移出房间')) throw new Error('kicked toast missing reason');
+  await shot(invitee, '17-kicked-overlay.png');
+  // Rejoin after kick is allowed (not a ban); kick again to restore the 2-bot round.
+  await invitee.click('#joinBtn');
+  await waitUntil(seeker, () => window.__test.state().players.length === 3, 'kicked invitee rejoined');
+  await kickInvitee();
+  await invitee.close();
+
   await seeker.evaluate(() => window.__test.start());
   const playing = () => window.__test.state().phase === 'playing';
   await waitUntil(seeker, playing, 'round started (seeker)');
@@ -291,6 +353,33 @@ async function main() {
   if (Math.hypot(after.me.x - before.me.x, after.me.y - before.me.y) > 1) {
     throw new Error('reconnect did not preserve position');
   }
+
+  // 18-19: create-room flow — the join card offers 创建房间 next to 加入房间;
+  // clicking it generates a fresh code and seats the creator as host.
+  const creator = await context.newPage();
+  await creator.goto(`${base}?name=房主Bot&test=1`);
+  await sleep(300);
+  await shot(creator, '18-join-create.png');
+  await creator.click('#createBtn');
+  await waitUntil(creator, joined, 'creator joined');
+  const created = await creator.evaluate(() => window.__test.state());
+  if (created.room === 'shot' || !/^[a-z0-9]{6}$/.test(created.room)) {
+    throw new Error(`create room did not generate a fresh code: ${created.room}`);
+  }
+  if (created.hostId !== created.playerId) throw new Error('creator must be host');
+  await sleep(200);
+  await shot(creator, '19-created-room.png');
+  // Nickname persistence: the chosen name is stored and auto-fills a fresh
+  // join card (same browser context) until the user edits it again.
+  const savedName = await creator.evaluate(() => localStorage.getItem('hideseek.name'));
+  if (savedName !== '房主Bot') throw new Error('nickname was not persisted to localStorage');
+  const returnee = await context.newPage();
+  await returnee.goto(`${base}?test=1`);
+  await sleep(200);
+  const autoName = await returnee.evaluate(() => document.getElementById('nameInput').value);
+  if (autoName !== '房主Bot') throw new Error('saved nickname did not auto-fill the join card');
+  await returnee.close();
+  await creator.close();
 
   await browser.close();
   console.log('all screenshots done');

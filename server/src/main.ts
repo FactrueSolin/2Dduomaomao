@@ -19,13 +19,16 @@ function getRoom(code: string): Room {
     room = new Room(code, bus, { debugRoles: DEBUG_ROLES });
     rooms.set(code, room);
     roomSockets.set(code, new Map());
-    const unsub = bus.subscribe<RoomOutput>(`room.${code}.out`, ({ to, msg }) => {
+    const unsub = bus.subscribe<RoomOutput>(`room.${code}.out`, ({ to, msg, close }) => {
       const sockets = roomSockets.get(code);
       if (!sockets) return;
       const data = JSON.stringify(msg);
       for (const [clientId, ws] of sockets) {
         if (to && to !== clientId) continue;
-        if (ws.readyState === ws.OPEN) ws.send(data);
+        if (ws.readyState === ws.OPEN) {
+          ws.send(data);
+          if (close) ws.close();
+        }
       }
     });
     const unsubEmpty = bus.subscribe(`room.${code}.empty`, () => dropRoomIfEmpty(code));

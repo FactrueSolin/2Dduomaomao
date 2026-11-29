@@ -94,12 +94,21 @@
             class="border border-gray-300 rounded-lg px-3 py-2 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 transition"
           />
         </label>
-        <button
-          id="joinBtn"
-          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
-        >
-          加入房间
-        </button>
+        <div class="flex gap-3 w-full">
+          <button
+            id="joinBtn"
+            class="flex-1 bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            加入房间
+          </button>
+          <button
+            id="createBtn"
+            class="flex-1 border border-gray-300 text-gray-700 rounded-xl px-6 py-2.5 font-medium hover:bg-gray-50 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            创建房间
+          </button>
+        </div>
+        <p class="text-xs text-gray-400 text-center">创建房间自动生成房间号，你将成为房主</p>
       </div>
     </div>
 
@@ -107,16 +116,33 @@
       <div class="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 min-w-[360px] flex flex-col items-center gap-4">
         <h2 class="text-xl font-bold">大厅 <span id="lobbyRoom" class="text-gray-400 font-medium"></span></h2>
         <ul id="playerList" class="w-full flex flex-col gap-1.5 list-none"></ul>
-        <button
-          id="startBtn"
-          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
-        >
-          开始游戏
-        </button>
+        <div class="flex gap-3 w-full">
+          <button
+            id="startBtn"
+            class="flex-1 bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+          >
+            开始游戏
+          </button>
+          <button
+            id="inviteBtn"
+            class="flex-1 border border-gray-300 text-gray-700 rounded-xl px-6 py-2.5 font-medium hover:bg-gray-50 transition-colors cursor-pointer"
+          >
+            复制邀请链接
+          </button>
+        </div>
         <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者</p>
+        <p class="text-xs text-gray-400 text-center leading-relaxed">
+          首位加入者为房主，可踢出成员 · 邀请链接自动填好房间号与昵称
+        </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
           WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
         </p>
+        <button
+          id="leaveBtn"
+          class="text-sm text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
+        >
+          退出房间
+        </button>
       </div>
     </div>
 

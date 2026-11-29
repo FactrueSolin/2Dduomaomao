@@ -20,7 +20,10 @@ export class Net {
   /** Bumped on every welcome so the game resyncs after a reconnect. */
   epoch = 0;
   onEvent: (event: GameEvent) => void = () => {};
-  onStatus: (status: 'open' | 'closed' | 'error', message?: string) => void = () => {};
+  onStatus: (
+    status: 'open' | 'closed' | 'error' | 'removed',
+    message?: string,
+  ) => void = () => {};
 
   private ws: WebSocket | null = null;
   private timeOffset = 0;
@@ -29,7 +32,12 @@ export class Net {
   private preferRole?: Role;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
-  private fatal = false;
+  /** True once the server reports a fatal error (resume rejected): auto-reconnect
+   * stops and the overlay asks for a refresh. */
+  fatal = false;
+  /** True once the seat was removed (kicked / left): the client returns to the
+   * join screen instead of retrying; rejoining is a fresh, allowed join. */
+  private removed = false;
   /** Test-only: floor for the next retry delay, so the disconnected window is
    * wide enough to observe and screenshot before automatic reconnect fires. */
   private retryDelayOverrideMs: number | null = null;
@@ -39,6 +47,7 @@ export class Net {
     this.name = name;
     this.preferRole = preferRole;
     this.fatal = false;
+    this.removed = false;
     this.attempts = 0;
     this.open();
   }
@@ -90,17 +99,25 @@ export class Net {
         this.timeOffset = this.timeOffset * 0.9 + sample * 0.1;
       } else if (msg.type === 'event') {
         this.onEvent(msg.event);
+      } else if (msg.type === 'removed') {
+        // Kick / voluntary leave: drop the local seat so the HUD stops drawing
+        // and the join screen returns; the close handler must not retry.
+        this.removed = true;
+        this.latest = null;
+        this.playerId = '';
+        this.online = false;
+        this.onStatus('removed', msg.message);
       } else if (msg.type === 'error') {
-        // Join rejections while resuming are fatal (grace expired / seat still
-        // live): stop retrying and let the overlay ask for a refresh.
-        if (this.playerId) this.fatal = true;
+        // Only server-flagged fatal errors (resume rejected) stop the retry
+        // loop; transient rejections like "need 2 players" stay retryable.
+        if (msg.fatal) this.fatal = true;
         this.onStatus('error', msg.message);
       }
     };
     this.ws.onclose = () => {
       this.online = false;
       this.onStatus('closed');
-      if (this.playerId && !this.fatal) this.scheduleRetry();
+      if (this.playerId && !this.fatal && !this.removed) this.scheduleRetry();
     };
     this.ws.onerror = () => this.onStatus('error', '无法连接服务器');
   }

@@ -16,7 +16,8 @@ import {
 import type { Bus } from './bus';
 
 export type RoomInput = { clientId: string; msg: ClientMessage | { type: 'disconnect' } };
-export type RoomOutput = { to?: string; msg: ServerMessage };
+/** close=true asks the gateway to drop the target socket after delivering msg. */
+export type RoomOutput = { to?: string; msg: ServerMessage; close?: boolean };
 
 interface Player extends PlayerState {
   preferRole?: 'seeker' | 'hider';
@@ -36,6 +37,8 @@ export class Room {
   private players = new Map<string, Player>();
   /** Live socket id -> player id (the two differ after a reconnect resume). */
   private sockets = new Map<string, string>();
+  /** First joiner; transfers to the next member (join order) when removed. */
+  private hostId: string | null = null;
   private round: RoundState = {
     phase: 'lobby',
     startsAt: 0,
@@ -68,8 +71,8 @@ export class Room {
     this.unsubscribe();
   }
 
-  private publish(msg: ServerMessage, to?: string): void {
-    this.bus.publish<RoomOutput>(`room.${this.code}.out`, { to, msg });
+  private publish(msg: ServerMessage, to?: string, close?: boolean): void {
+    this.bus.publish<RoomOutput>(`room.${this.code}.out`, { to, msg, close });
   }
 
   private event(event: GameEvent): void {
@@ -81,6 +84,7 @@ export class Room {
       type: 'snapshot',
       serverTime: Date.now(),
       room: this.code,
+      hostId: this.hostId,
       players: [...this.players.values()].map((p) => ({
         id: p.id,
         name: p.name,
@@ -115,12 +119,24 @@ export class Room {
         return this.skill(clientId);
       case 'capture':
         return this.capture(clientId, msg.targetId);
+      case 'kick':
+        return this.kick(clientId, msg.targetId);
+      case 'leave':
+        return this.leave(clientId);
     }
   }
 
   private playerFor(clientId: string): Player | undefined {
     const id = this.sockets.get(clientId);
     return id ? this.players.get(id) : undefined;
+  }
+
+  /** Current live socket of a player (differs from the player id after resume). */
+  private socketFor(playerId: string): string | undefined {
+    for (const [sock, pid] of this.sockets) {
+      if (pid === playerId) return sock;
+    }
+    return undefined;
   }
 
   private join(
@@ -145,7 +161,10 @@ export class Room {
         return;
       }
       if (existing) {
-        return this.publish({ type: 'error', message: '该玩家仍在线，无法重复重连' }, clientId);
+        return this.publish(
+          { type: 'error', message: '该玩家仍在线，无法重复重连', fatal: true },
+          clientId,
+        );
       }
       // Unknown or grace-expired id: fall through to a fresh join.
     }
@@ -173,6 +192,7 @@ export class Room {
     };
     this.players.set(clientId, player);
     this.sockets.set(clientId, clientId);
+    this.hostId ??= clientId;
     this.publish(
       { type: 'welcome', playerId: clientId, room: this.code, snapshot: this.snapshot() },
       clientId,
@@ -192,9 +212,18 @@ export class Room {
   }
 
   /** Grace expired (or explicit removal): free the seat and settle the round. */
-  private removePlayer(player: Player): void {
+  private removePlayer(player: Player, reason: 'left' | 'kicked' = 'left'): void {
     this.players.delete(player.id);
-    this.event({ type: 'player_left', playerId: player.id });
+    this.event(
+      reason === 'kicked'
+        ? { type: 'player_kicked', playerId: player.id }
+        : { type: 'player_left', playerId: player.id },
+    );
+    // Host seat passes to the longest-standing remaining member (Map keeps
+    // join order; a reconnect resume never reorders it).
+    if (this.hostId === player.id) {
+      this.hostId = this.players.keys().next().value ?? null;
+    }
     if (this.round.phase === 'playing') {
       if (player.role === 'seeker') {
         this.endRound('hiders_win');
@@ -205,6 +234,38 @@ export class Room {
     if (this.players.size === 0) {
       this.bus.publish(`room.${this.code}.empty`, {});
     }
+  }
+
+  /** Host-only: remove a member immediately. The member is not banned — the
+   * client returns to the join screen and may rejoin with one click. */
+  private kick(clientId: string, targetId: string): void {
+    const host = this.playerFor(clientId);
+    if (!host || host.id !== this.hostId) return;
+    const target = this.players.get(targetId);
+    if (!target || target.id === host.id) return;
+    this.removeSeat(target, 'kicked', '你已被房主移出房间，可重新加入');
+  }
+
+  /** Voluntary exit: free the seat at once (no reconnect grace) and tell the
+   * client to return to the join screen. Host exit transfers the host seat. */
+  private leave(clientId: string): void {
+    const player = this.playerFor(clientId);
+    if (!player) return;
+    this.removeSeat(player, 'left', '你已退出房间');
+  }
+
+  /** Shared removal path for kick/leave: notify the target socket, close it,
+   * then free the seat. Sending before removePlayer means the closing socket
+   * no longer receives the broadcast player_left/player_kicked event. */
+  private removeSeat(player: Player, reason: 'left' | 'kicked', message: string): void {
+    const sock = this.socketFor(player.id);
+    if (sock) {
+      // Forget the mapping first so the gateway's close-triggered disconnect
+      // finds no seat to keep alive.
+      this.sockets.delete(sock);
+      this.publish({ type: 'removed', message }, sock, true);
+    }
+    this.removePlayer(player, reason);
   }
 
   private move(clientId: string, x: number, y: number, dir: number): void {
