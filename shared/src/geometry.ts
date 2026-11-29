@@ -23,8 +23,115 @@ export function circleHitsWall(x: number, y: number, r: number): boolean {
   return false;
 }
 
+/** Result of a collision-resolved move. `x`/`y` are the final position. */
+export interface MoveResult extends Point {
+  /** Unit wall-contact normals (pointing away from the wall) resolved during the
+   *  move; empty when unobstructed. Callers project velocity onto the tangent of
+   *  each so players slide along walls instead of stopping dead. */
+  normals: Point[];
+  /** When a head-on convex-corner contact was nudged sideways, the unit tangent
+   *  used. Callers redirect momentum along it so the player squeezes around the
+   *  corner rather than wedging on the vertex. Null when no assist was applied. */
+  cornerAssist: Point | null;
+}
+
+/** Resting gap left between circle and wall after depenetration, px. */
+const CONTACT_EPS = 0.01;
+
+interface Contact {
+  nx: number;
+  ny: number;
+  depth: number;
+  /** True when the closest wall point is a tile vertex (a convex corner). */
+  corner: boolean;
+}
+
+/** Deepest circle-vs-wall-tile overlap near (x, y), or null when free. */
+function deepestContact(x: number, y: number, r: number): Contact | null {
+  let best: Contact | null = null;
+  const minCol = Math.floor((x - r) / TILE);
+  const maxCol = Math.floor((x + r) / TILE);
+  const minRow = Math.floor((y - r) / TILE);
+  const maxRow = Math.floor((y + r) / TILE);
+  for (let row = minRow; row <= maxRow; row++) {
+    for (let col = minCol; col <= maxCol; col++) {
+      if (!isWallTile(col, row)) continue;
+      const x0 = col * TILE;
+      const x1 = (col + 1) * TILE;
+      const y0 = row * TILE;
+      const y1 = (row + 1) * TILE;
+      const cx = clamp(x, x0, x1);
+      const cy = clamp(y, y0, y1);
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.hypot(dx, dy);
+      let nx: number;
+      let ny: number;
+      let depth: number;
+      let corner: boolean;
+      if (dist > 1e-9) {
+        depth = r - dist;
+        if (depth <= 0) continue;
+        nx = dx / dist;
+        ny = dy / dist;
+        // Closest point is a vertex iff the center lies outside both tile spans.
+        corner = (x < x0 || x > x1) && (y < y0 || y > y1);
+      } else {
+        // Center inside the tile: eject along the nearest face.
+        const left = x - x0;
+        const right = x1 - x;
+        const top = y - y0;
+        const bottom = y1 - y;
+        const m = Math.min(left, right, top, bottom);
+        corner = false;
+        if (m === left) {
+          nx = -1; ny = 0; depth = r + left;
+        } else if (m === right) {
+          nx = 1; ny = 0; depth = r + right;
+        } else if (m === top) {
+          nx = 0; ny = -1; depth = r + top;
+        } else {
+          nx = 0; ny = 1; depth = r + bottom;
+        }
+      }
+      if (!best || depth > best.depth) best = { nx, ny, depth, corner };
+    }
+  }
+  return best;
+}
+
 /**
- * Move with axis-separated collision so players slide along walls.
+ * Pick a free tangent to slide a head-on corner contact sideways. Prefers the
+ * direction aligned with the intended motion; falls back to whichever side is
+ * open. Returns null when both sides are blocked (a genuine dead end).
+ */
+function freeTangent(
+  x: number,
+  y: number,
+  nx: number,
+  ny: number,
+  sx: number,
+  sy: number,
+  r: number,
+): Point | null {
+  const amt = Math.min(Math.hypot(sx, sy), r * 0.5);
+  const cands: Point[] = [
+    { x: -ny, y: nx },
+    { x: ny, y: -nx },
+  ];
+  cands.sort((a, b) => b.x * sx + b.y * sy - (a.x * sx + a.y * sy));
+  for (const t of cands) {
+    if (!circleHitsWall(x + t.x * amt, y + t.y * amt, r)) return t;
+  }
+  return null;
+}
+
+/**
+ * Move with contact-normal collision so players slide along walls and squeeze
+ * around convex corners instead of wedging on them. Each sub-step depenetrates
+ * the circle along the contact normal (radial at a corner, which arcs the player
+ * around it) and preserves tangential motion. A head-on corner contact — where
+ * depenetration cancels the whole step — gets a small sideways assist nudge.
  * Large deltas are sub-stepped to avoid tunneling through thin walls.
  */
 export function moveWithCollision(
@@ -33,29 +140,44 @@ export function moveWithCollision(
   dx: number,
   dy: number,
   r: number,
-): Point {
+): MoveResult {
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / (r * 0.5)));
   const sx = dx / steps;
   const sy = dy / steps;
-  // When a sub-step is blocked, binary-search the largest free fraction so the
-  // player rests exactly against the wall instead of one sub-step away.
-  const settle = (from: number, delta: number, blocked: (v: number) => boolean): number => {
-    let lo = 0;
-    let hi = 1;
-    for (let k = 0; k < 8; k++) {
-      const mid = (lo + hi) / 2;
-      if (blocked(from + delta * mid)) hi = mid;
-      else lo = mid;
-    }
-    return from + delta * lo;
+  const stepLen = Math.hypot(sx, sy);
+  const normals: Point[] = [];
+  let assist: Point | null = null;
+  const addNormal = (nx: number, ny: number): void => {
+    for (const n of normals) if (n.x * nx + n.y * ny > 0.999) return;
+    if (normals.length < 4) normals.push({ x: nx, y: ny });
   };
   for (let i = 0; i < steps; i++) {
-    const nx = x + sx;
-    x = circleHitsWall(nx, y, r) ? settle(x, sx, (v) => circleHitsWall(v, y, r)) : nx;
-    const ny = y + sy;
-    y = circleHitsWall(x, ny, r) ? settle(y, sy, (v) => circleHitsWall(x, v, r)) : ny;
+    let px = x + sx;
+    let py = y + sy;
+    let corner: { nx: number; ny: number } | null = null;
+    for (let iter = 0; iter < 3; iter++) {
+      const c = deepestContact(px, py, r);
+      if (!c) break;
+      px += c.nx * (c.depth + CONTACT_EPS);
+      py += c.ny * (c.depth + CONTACT_EPS);
+      addNormal(c.nx, c.ny);
+      if (c.corner) corner = { nx: c.nx, ny: c.ny };
+    }
+    // Head-on convex corner: depenetration cancelled the step. Squeeze the player
+    // sideways around the vertex instead of leaving them wedged with zero speed.
+    if (corner && stepLen > 0 && Math.hypot(px - x, py - y) < 0.25 * stepLen) {
+      const t = freeTangent(px, py, corner.nx, corner.ny, sx, sy, r);
+      if (t) {
+        const amt = Math.min(stepLen, r * 0.5);
+        px += t.x * amt;
+        py += t.y * amt;
+        assist = t;
+      }
+    }
+    x = px;
+    y = py;
   }
-  return { x, y };
+  return { x, y, normals, cornerAssist: assist };
 }
 
 /**

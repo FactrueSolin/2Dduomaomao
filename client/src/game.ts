@@ -135,9 +135,21 @@ export class Game {
         this.vel.y * dt,
         RULES.playerRadius,
       );
-      // Bleed velocity on wall-blocked axes so we don't keep pushing into them.
-      if (moved.x === this.local.x) this.vel.x = 0;
-      if (moved.y === this.local.y) this.vel.y = 0;
+      // Slide along walls: keep the tangential part of velocity, drop only the
+      // part pushing into a contact. A head-on corner assist redirects momentum
+      // around the vertex so the player squeezes past instead of stopping dead.
+      if (moved.cornerAssist) {
+        const sp = Math.hypot(this.vel.x, this.vel.y);
+        this.vel = { x: moved.cornerAssist.x * sp, y: moved.cornerAssist.y * sp };
+      } else {
+        for (const n of moved.normals) {
+          const into = this.vel.x * n.x + this.vel.y * n.y;
+          if (into < 0) {
+            this.vel.x -= n.x * into;
+            this.vel.y -= n.y * into;
+          }
+        }
+      }
       this.local.x = moved.x;
       this.local.y = moved.y;
       if (Math.hypot(this.vel.x, this.vel.y) > 10) {

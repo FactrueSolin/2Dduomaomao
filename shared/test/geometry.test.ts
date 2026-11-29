@@ -31,6 +31,15 @@ function losBlockedFixture() {
       if (floorAt(c, r) && isWallTile(c - 1, r) && floorAt(c - 2, r)) return { c, r };
   throw new Error('no LOS-blocked fixture');
 }
+function convexCornerFixture() {
+  // A protruding wall vertex with open floor on both adjacent sides: the classic
+  // corner a diagonally-moving player wedges on in narrow passages.
+  for (let r = 1; r < ROWS - 2; r++)
+    for (let c = 1; c < COLS - 2; c++)
+      if (floorAt(c, r) && isWallTile(c + 1, r + 1) && floorAt(c + 1, r) && floorAt(c, r + 1))
+        return { c, r };
+  throw new Error('no convex-corner fixture');
+}
 function adjacentFloorFixture() {
   for (let r = 1; r < ROWS - 1; r++)
     for (let c = 1; c < COLS - 2; c++)
@@ -64,6 +73,27 @@ describe('circle vs wall collision', () => {
     const start = center(f.c, f.r);
     const p = moveWithCollision(start.x, start.y, -5000, 0, RULES.playerRadius);
     expect(p.x).toBeGreaterThanOrEqual(f.c * TILE + RULES.playerRadius - 0.01);
+  });
+
+  it('stops dead on a flat wall head-on (no corner assist)', () => {
+    const f = leftWallFixture();
+    const start = center(f.c, f.r);
+    const res = moveWithCollision(start.x, start.y, -10000, 0, RULES.playerRadius);
+    expect(res.cornerAssist).toBeNull();
+    expect(res.normals.length).toBeGreaterThan(0);
+  });
+
+  it('squeezes around a convex corner instead of wedging on the vertex', () => {
+    const f = convexCornerFixture();
+    const start = center(f.c, f.r);
+    // Aim straight at the protruding wall vertex (45° head-on): the old
+    // axis-separated resolver blocked both axes and left the player stuck.
+    const res = moveWithCollision(start.x, start.y, 14, 14, RULES.playerRadius);
+    expect(res.cornerAssist).not.toBeNull();
+    expect(circleHitsWall(res.x, res.y, RULES.playerRadius)).toBe(false);
+    // The assist pushed the player off the head-on diagonal (sideways squeeze).
+    const offDiagonal = Math.abs(res.x - start.x - (res.y - start.y));
+    expect(offDiagonal).toBeGreaterThan(0.5);
   });
 });
 
