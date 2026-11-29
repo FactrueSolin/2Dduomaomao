@@ -155,6 +155,18 @@ async function main() {
   await kickInvitee();
   await invitee.close();
 
+  // Only the host may start: a member's start request is rejected server-side
+  // and the member's lobby button shows the disabled waiting state.
+  await hider.evaluate(() => window.__test.start());
+  await sleep(300);
+  const memberLobby = await hider.evaluate(() => ({
+    phase: window.__test.state().phase,
+    startDisabled: document.getElementById('startBtn').disabled,
+  }));
+  if (memberLobby.phase !== 'lobby' || !memberLobby.startDisabled) {
+    throw new Error('non-host must not be able to start the round');
+  }
+
   await seeker.evaluate(() => window.__test.start());
   const playing = () => window.__test.state().phase === 'playing';
   await waitUntil(seeker, playing, 'round started (seeker)');
@@ -322,6 +334,11 @@ async function main() {
   await waitUntil(seeker, ended, 'second round ended');
   await waitUntil(hider, ended, 'second round ended (hider)');
   await sleep(300);
+  // The hider is not the host: 再来一局 must be the disabled waiting state.
+  const memberAgainDisabled = await hider.evaluate(
+    () => document.getElementById('againBtn').disabled,
+  );
+  if (!memberAgainDisabled) throw new Error('non-host must not be able to restart');
   await shot(hider, '14-round-end-hider-win.png');
 
   // 14: reconnect — drop the hider socket; the overlay shows, then auto-resume

@@ -151,7 +151,7 @@
         <div class="flex gap-3 w-full">
           <button
             id="startBtn"
-            class="flex-1 bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+            class="flex-1 bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             开始游戏
           </button>
@@ -164,7 +164,7 @@
         </div>
         <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者</p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
-          首位加入者为房主，可踢出成员 · 邀请链接自动填好房间号与昵称
+          首位加入者为房主，可踢出成员、开始游戏 · 邀请链接自动填好房间号与昵称
         </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
           WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
@@ -184,7 +184,7 @@
         <p id="resultDetail" class="text-sm text-gray-500 text-center leading-relaxed"></p>
         <button
           id="againBtn"
-          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+          class="bg-black text-white rounded-xl px-6 py-2.5 font-medium hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           再来一局
         </button>

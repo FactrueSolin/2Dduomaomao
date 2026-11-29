@@ -91,6 +91,7 @@ export function renderHelp(el: HTMLElement): void {
       <ul class="text-sm text-gray-600 leading-relaxed flex flex-col gap-1.5 list-disc pl-5">
         <li>开局有 ${sec(RULES.startCountdownMs)} 大字倒计时，倒计时期间锁定移动。</li>
         <li>每回合 ${sec(RULES.roundDurationMs)}：抓完所有逃跑者则追击者胜；时间到仍有逃跑者存活则逃跑者胜。</li>
+        <li>开局与「再来一局」仅房主可点，其他成员等待房主开始；「返回大厅」任何成员都可点。</li>
         <li>掉线后席位保留 ${sec(RULES.reconnectGraceMs)}，客户端自动重连，恢复同一角色与位置。</li>
       </ul>
     </section>

@@ -112,7 +112,7 @@ export class Room {
       case 'move':
         return this.move(clientId, msg.x, msg.y, msg.dir);
       case 'start':
-        return this.start();
+        return this.start(clientId);
       case 'toLobby':
         return this.toLobby();
       case 'skill':
@@ -278,7 +278,14 @@ export class Room {
     player.dir = dir;
   }
 
-  private start(): void {
+  /** Host-only: opening a round (lobby 开始游戏 / ended 再来一局) is a room
+   * control, like kick. Non-host requests are rejected with a toast-worthy
+   * error; the client also disables the buttons for members. */
+  private start(clientId: string): void {
+    const player = this.playerFor(clientId);
+    if (!player || player.id !== this.hostId) {
+      return this.publish({ type: 'error', message: '只有房主可以开始游戏' }, clientId);
+    }
     if (this.round.phase === 'playing') return;
     const players = [...this.players.values()];
     if (players.length < 2) {

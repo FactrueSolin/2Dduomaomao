@@ -286,4 +286,42 @@ describe('host & kick', () => {
     expect(err?.msg).toMatchObject({ type: 'error', message: '至少需要 2 名玩家才能开局' });
     expect(err?.msg.type === 'error' ? err.msg.fatal : undefined).toBeUndefined();
   });
+
+  it('rejects start from non-hosts; the host can still open the round', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    send('b', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.round.phase).toBe('lobby');
+    const err = outputs.find((o) => o.to === 'b' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({ type: 'error', message: '只有房主可以开始游戏' });
+    expect(err?.msg.type === 'error' ? err.msg.fatal : undefined).toBeUndefined();
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.round.phase).toBe('playing');
+  });
+
+  it('rejects a member 再来一局 after the round ends; the new host can start', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    send('c', { type: 'join', name: 'C', preferRole: 'hider' });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    vi.setSystemTime(lastSnapshot()!.round.endsAt + 1);
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.round.phase).toBe('ended');
+    // A member's restart is rejected just like a lobby start.
+    send('b', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.round.phase).toBe('ended');
+    expect(
+      outputs.some((o) => o.to === 'b' && o.msg.type === 'error'),
+    ).toBe(true);
+    // Host leaves after the round: the seat transfers, and only the new host
+    // may open the next round.
+    send('a', { type: 'leave' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.hostId).toBe('b');
+    send('b', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.round.phase).toBe('playing');
+  });
 });

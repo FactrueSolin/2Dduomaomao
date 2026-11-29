@@ -316,6 +316,9 @@ function updateHud(): void {
 
   if (phase === 'lobby') {
     const iAmHost = snap.hostId === me.id;
+    // Only the host may open a round (server rejects member start requests).
+    startBtn.disabled = !iAmHost;
+    startBtn.textContent = iAmHost ? '开始游戏' : '等待房主开始…';
     const sig =
       snap.players.map((p) => `${p.id}:${p.name}:${p.connected}`).join('|') + `#${snap.hostId}`;
     if (sig !== lastPlayerSig) {
@@ -424,6 +427,10 @@ function updateHud(): void {
     $('resultDetail').textContent = seekerWin
       ? `所有逃跑者都被抓住了。${iWon ? '你赢了！' : '再接再厉。'}`
       : `时间到，仍有逃跑者存活。${iWon ? '你赢了！' : '再接再厉。'}`;
+    // 再来一局 sends the same host-only start message as the lobby button.
+    const iAmHost = snap.hostId === me.id;
+    againBtn.disabled = !iAmHost;
+    againBtn.textContent = iAmHost ? '再来一局' : '等待房主开始下一局';
   }
 }
 
