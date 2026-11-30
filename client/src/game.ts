@@ -1,13 +1,19 @@
 import {
+  COMBAT_SKILLS,
   RULES,
+  TELEPORT_GAP_PX,
   TILE,
   TrailBuffer,
   abilityFor,
+  blinkLanding,
+  bondTargetFor,
   canCapture,
   isWallTile,
   moveWithCollision,
+  speedMultFor,
   stepVelocity,
   type PlayerState,
+  type Point,
   type Velocity,
 } from '@hideseek/shared';
 import type { Net } from './net';
@@ -29,6 +35,10 @@ export class Game {
   views = new Map<string, View>();
   trails = new Map<string, TrailBuffer>();
   captureTargetId: string | null = null;
+  /** Bond (命运共同体): farthest teammate in range, or null (button stays dark). */
+  bondTargetId: string | null = null;
+  /** Blink (闪现): gold-dot landing preview while the skill is ready. */
+  flashTarget: Point | null = null;
 
   private keys = new Set<string>();
   private inputBlocked = false;
@@ -50,7 +60,8 @@ export class Game {
       if (!e.repeat && me) {
         const ability = abilityFor(me.role, e.code);
         if (ability === 'capture') this.action();
-        else if (ability === 'skill') this.useSkill();
+        else if (ability === 'escapeSkill') this.useSkill('escape');
+        else if (ability === 'attackSkill') this.useSkill('attack');
       }
       this.keys.add(e.code);
     });
@@ -76,14 +87,30 @@ export class Game {
     }
   }
 
-  /** O (escape/skill slot) / on-screen button: role skill — hider no-trail, seeker eagle-eye. */
-  useSkill(): void {
+  /** Skill slot / on-screen button: escape (O) = hider 无痕 / seeker
+   * 众神之父赐我视野; attack (I) = the hider's drawn combat skill. */
+  useSkill(slot: 'attack' | 'escape'): void {
     const me = this.net.me();
     const snap = this.net.latest;
     if (!me || !snap || snap.round.phase !== 'playing' || me.captured) return;
     const now = this.net.serverNow();
-    if (now < snap.round.startsAt || now < me.skillReadyAt) return;
-    this.net.send({ type: 'skill' });
+    if (now < snap.round.startsAt) return;
+    if (slot === 'escape') {
+      if (now < me.skillReadyAt) return;
+    } else {
+      if (me.role !== 'hider' || !me.attackSkill || now < me.attackReadyAt) return;
+      // Bond cannot whiff: it only fires with a teammate inside the range.
+      if (me.attackSkill === 'bond' && !this.bondTargetId) return;
+    }
+    this.net.send({ type: 'skill', slot });
+  }
+
+  /** Server-authoritative teleport (blink/bond): resync the local view to the
+   * landing the server broadcast; the next periodic move report matches it. */
+  applyTeleport(x: number, y: number): void {
+    this.local.x = x;
+    this.local.y = y;
+    this.vel = { x: 0, y: 0 };
   }
 
   update(dt: number): void {
@@ -111,6 +138,8 @@ export class Game {
       this.views.clear();
       for (const t of this.trails.values()) t.clear();
       this.captureTargetId = null;
+      this.bondTargetId = null;
+      this.flashTarget = null;
     }
 
     const playing = snap.round.phase === 'playing';
@@ -127,7 +156,7 @@ export class Game {
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
       }
-      this.vel = stepVelocity(this.vel, ix, iy, dt, me.role);
+      this.vel = stepVelocity(this.vel, ix, iy, dt, me.role, speedMultFor(me, serverNow));
       const moved = moveWithCollision(
         this.local.x,
         this.local.y,
@@ -177,8 +206,14 @@ export class Game {
         view = { x: p.x, y: p.y, dir: p.dir };
         this.views.set(p.id, view);
       }
-      view.x += (p.x - view.x) * smooth;
-      view.y += (p.y - view.y) * smooth;
+      // Teleports (blink/bond) snap instead of smearing across the map.
+      if (Math.hypot(p.x - view.x, p.y - view.y) > TELEPORT_GAP_PX) {
+        view.x = p.x;
+        view.y = p.y;
+      } else {
+        view.x += (p.x - view.x) * smooth;
+        view.y += (p.y - view.y) * smooth;
+      }
       view.dir = p.dir;
       this.pushTrail(p, p.x, p.y, now, serverNow, playing && unlocked);
     }
@@ -199,6 +234,24 @@ export class Game {
         }
       }
       this.captureTargetId = best?.id ?? null;
+    }
+
+    // --- hider combat-skill targeting (I slot) -------------------------------
+    this.bondTargetId = null;
+    this.flashTarget = null;
+    if (playing && me.role === 'hider' && !me.captured && unlocked && me.attackSkill) {
+      const def = COMBAT_SKILLS[me.attackSkill];
+      if (def.needsTeammate) {
+        this.bondTargetId = bondTargetFor(me.id, this.local, snap.players)?.id ?? null;
+      }
+      if (me.attackSkill === 'blink' && serverNow >= me.attackReadyAt) {
+        this.flashTarget = blinkLanding(
+          this.local.x,
+          this.local.y,
+          this.local.dir,
+          def.rangePx ?? 0,
+        );
+      }
     }
   }
 

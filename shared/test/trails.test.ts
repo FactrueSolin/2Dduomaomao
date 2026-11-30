@@ -50,6 +50,16 @@ describe('TrailBuffer', () => {
     t.push(10, 0, 1000, false);
     expect(t.getPoints(1000)[0].gap).toBeUndefined();
   });
+
+  it('breaks the polyline across a teleport jump (blink/bond)', () => {
+    const t = new TrailBuffer();
+    t.push(0, 0, 0, false);
+    t.push(10, 0, 1000, false);
+    t.push(300, 0, 1100, false); // 290px jump = teleport, not movement
+    const pts = t.getPoints(1100);
+    expect(pts[2].gap).toBe(true);
+    expect(pts[1].gap).toBeUndefined();
+  });
 });
 
 describe('speed rule', () => {

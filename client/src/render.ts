@@ -1,11 +1,13 @@
 import {
   COLS,
   ROWS,
+  COMBAT_SKILLS,
   RULES,
   ROOM_LABELS,
   TILE,
   WORLD_H,
   WORLD_W,
+  displayName,
   hasLineOfSight,
   isWallTile,
   isMaintTile,
@@ -128,7 +130,8 @@ export class Renderer {
     ctx.fillRect(0, 0, cw, ch);
     if (!snap) return;
 
-    const meVis = me?.role === 'seeker' ? seekerVisionAt(me.skillUntil, serverNow) : null;
+    const meVis =
+      me?.role === 'seeker' ? seekerVisionAt(me.skillUntil, me.blindUntil, serverNow) : null;
     const vp = this.viewport(game, meVis ? meVis.zoom : 1);
     // Screen-constant sizes: at the hider's fit-whole-map zoom, players and
     // labels would otherwise shrink to a few pixels.
@@ -150,6 +153,12 @@ export class Renderer {
     const reveal = seekerFog ? 1 - seekerFog.fogFactor : 1;
     const cullHiders = !!seekerFog && reveal < 0.99;
     const eye = game.local;
+    // Blind caps vision to the capture circle: entities outside it are hidden
+    // even with a clear line of sight (walls still occlude inside it too).
+    const visionRadius = seekerFog?.visionRadius ?? null;
+    const sees = (pt: { x: number; y: number }): boolean =>
+      hasLineOfSight(eye, pt) &&
+      (visionRadius == null || Math.hypot(pt.x - eye.x, pt.y - eye.y) <= visionRadius);
 
     // --- trails (hiders only) ---------------------------------------------
     ctx.lineCap = 'round';
@@ -161,7 +170,7 @@ export class Renderer {
       // Per-point line of sight from the seeker. A segment draws when either
       // endpoint is visible, so the trail runs right up to the fog boundary;
       // fully occluded segments fade with the eagle-eye reveal instead.
-      const vis = cullHiders ? points.map((pt) => hasLineOfSight(eye, pt)) : null;
+      const vis = cullHiders ? points.map((pt) => sees(pt)) : null;
       const color = p.id === net.playerId ? COLORS.trailSelf : COLORS.trailOther;
       ctx.strokeStyle = color;
       ctx.lineWidth = 5 * inv;
@@ -178,6 +187,35 @@ export class Renderer {
       }
     }
     ctx.globalAlpha = 1;
+
+    // --- hider combat-skill range circles (致盲/减速/命运共同体) --------------
+    // Shown while the skill is ready; bond's circle turns emerald only when a
+    // teammate is inside (the skill cannot whiff).
+    const unlocked = serverNow >= snap.round.startsAt;
+    if (me?.role === 'hider' && playing && !me.captured && unlocked && me.attackSkill) {
+      const def = COMBAT_SKILLS[me.attackSkill];
+      if (def.showRange && def.rangePx && serverNow >= me.attackReadyAt) {
+        const lit = !def.needsTeammate || !!game.bondTargetId;
+        ctx.strokeStyle = lit ? 'rgba(16,185,129,0.55)' : 'rgba(148,163,184,0.5)';
+        ctx.lineWidth = 2 * inv;
+        ctx.setLineDash([6 * inv, 6 * inv]);
+        ctx.beginPath();
+        ctx.arc(game.local.x, game.local.y, def.rangePx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // --- blink landing preview (gold dot) -----------------------------------
+    if (game.flashTarget) {
+      ctx.beginPath();
+      ctx.arc(game.flashTarget.x, game.flashTarget.y, 4 * inv, 0, Math.PI * 2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1.5 * inv;
+      ctx.stroke();
+    }
 
     // --- capture link --------------------------------------------------------
     if (game.captureTargetId) {
@@ -202,7 +240,7 @@ export class Renderer {
       const r = drawR;
       let alpha = p.connected ? 1 : 0.45; // dropped players render ghosted
       if (cullHiders && p.role === 'hider') {
-        alpha *= hasLineOfSight(eye, v) ? 1 : reveal;
+        alpha *= sees(v) ? 1 : reveal;
         if (alpha <= 0.01) continue; // fog-hidden: draw nothing (label included)
       }
       ctx.globalAlpha = alpha;
@@ -236,8 +274,8 @@ export class Renderer {
         ctx.lineTo(v.x - 6 * inv, v.y + 6 * inv);
         ctx.stroke();
       }
-      // skill-active shimmer
-      if (p.skillUntil > serverNow && !p.captured) {
+      // skill-active shimmer (escape window or haste attack window)
+      if ((p.skillUntil > serverNow || p.attackUntil > serverNow) && !p.captured) {
         ctx.strokeStyle = '#0ea5e9';
         ctx.lineWidth = 2 * inv;
         ctx.setLineDash([4 * inv, 4 * inv]);
@@ -246,10 +284,21 @@ export class Renderer {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+      // seeker debuff rings: blind (dark) / slow (purple), visible to everyone
+      if (p.role === 'seeker' && !p.captured && (p.blindUntil > serverNow || p.slowUntil > serverNow)) {
+        ctx.strokeStyle = p.blindUntil > serverNow ? '#0f172a' : '#a855f7';
+        ctx.lineWidth = 2 * inv;
+        ctx.setLineDash([3 * inv, 5 * inv]);
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, r + 12 * inv, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const label = displayName(p);
       ctx.fillStyle = '#334155';
       ctx.font = `${12 * inv}px Inter, "Segoe UI", "Microsoft YaHei", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(p.connected ? p.name : `${p.name}（掉线）`, v.x, v.y - r - 10 * inv);
+      ctx.fillText(p.connected ? label : `${label}（掉线）`, v.x, v.y - r - 10 * inv);
       ctx.globalAlpha = 1;
     }
 
@@ -258,7 +307,7 @@ export class Renderer {
     if (me && meVis && playing && !me.captured) {
       const alpha = RULES.fogAlpha * meVis.fogFactor;
       if (alpha > 0.01) {
-        this.drawFog(game.local.x, game.local.y, vp, alpha);
+        this.drawFog(game.local.x, game.local.y, vp, alpha, meVis.visionRadius);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(this.fog, 0, 0);
       }
@@ -270,11 +319,11 @@ export class Renderer {
     if (me?.role === 'hider' && playing) {
       const seeker = snap.players.find((p) => p.role === 'seeker');
       if (seeker) {
-        const v = seekerVisionAt(seeker.skillUntil, serverNow);
+        const v = seekerVisionAt(seeker.skillUntil, seeker.blindUntil, serverNow);
         const alpha = RULES.hiderThinFogAlpha * v.fogFactor;
         if (alpha > 0.01) {
           const sv = game.viewOf(seeker);
-          this.drawFog(sv.x, sv.y, vp, alpha);
+          this.drawFog(sv.x, sv.y, vp, alpha, v.visionRadius);
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.drawImage(this.fog, 0, 0);
         }
@@ -285,9 +334,16 @@ export class Renderer {
   /**
    * Fog = dark overlay with a visibility-polygon hole. Rays are cast against
    * the wall grid out to the map diagonal (no radius cap), so vision stops only
-   * at walls — a clear line is visible at any distance.
+   * at walls — a clear line is visible at any distance. A non-null radius
+   * (blind debuff) additionally caps every ray to the capture circle.
    */
-  private drawFog(px: number, py: number, vp: Viewport, alpha: number): void {
+  private drawFog(
+    px: number,
+    py: number,
+    vp: Viewport,
+    alpha: number,
+    radius: number | null = null,
+  ): void {
     const ctx = this.fogCtx;
     const cw = this.fog.width;
     const ch = this.fog.height;
@@ -303,7 +359,8 @@ export class Renderer {
     ctx.beginPath();
     for (let i = 0; i <= rays; i++) {
       const angle = (i / rays) * Math.PI * 2;
-      const d = raycastWall(px, py, angle, maxDist);
+      let d = raycastWall(px, py, angle, maxDist);
+      if (radius != null) d = Math.min(d, radius);
       const x = (px + Math.cos(angle) * d) * vp.scale + vp.ox;
       const y = (py + Math.sin(angle) * d) * vp.scale + vp.oy;
       if (i === 0) ctx.moveTo(x, y);

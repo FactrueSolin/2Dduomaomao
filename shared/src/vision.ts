@@ -1,10 +1,22 @@
 import { RULES } from './rules';
+import { WORLD_W, WORLD_H } from './map';
 
 const smoothstep = (p: number) => p * p * (3 - 2 * p);
 
+/** Radius beyond which a vision cap is indistinguishable from unlimited. */
+const MAP_DIAGONAL = Math.hypot(WORLD_W, WORLD_H);
+
+export interface VisionState {
+  zoom: number;
+  fogFactor: number;
+  /** null = unlimited wall-occlusion polygon; a number caps vision to a circle
+   * of that radius (the blind debuff), still intersected with wall occlusion. */
+  visionRadius: number | null;
+}
+
 /**
- * Animated seeker eagle-eye. Two effects ramp together over visionRampMs, hold
- * for the skill duration, then ramp back:
+ * Animated seeker eagle-eye (众神之父赐我视野). Two effects ramp together over
+ * visionRampMs, hold for the skill duration, then ramp back:
  *   - zoom: camera scale 1 -> 1/seekerSkillZoomMult (map appears that-many-times
  *     smaller, revealing a much larger area at once);
  *   - fogFactor: normalized 1 -> 0 -> 1 multiplier applied to EVERY fog layer
@@ -14,10 +26,7 @@ const smoothstep = (p: number) => p * p * (3 - 2 * p);
  * gradual ramp keeps the player's sense of position intact (no instant jumps).
  * Outside the skill, vision has no distance cap — fog is wall occlusion only.
  */
-export function seekerVisionAt(
-  skillUntil: number,
-  now: number,
-): { zoom: number; fogFactor: number } {
+function eagleEyeAt(skillUntil: number, now: number): { zoom: number; fogFactor: number } {
   const zoomed = 1 / RULES.seekerSkillZoomMult;
   const ramp = RULES.visionRampMs;
   const idle = { zoom: 1, fogFactor: 1 };
@@ -34,4 +43,35 @@ export function seekerVisionAt(
     return { zoom: zoomed + (1 - zoomed) * p, fogFactor: p };
   }
   return idle;
+}
+
+/**
+ * Full seeker vision state. Priority rule: BLIND OUTRANKS EAGLE-EYE — while
+ * the blind debuff is active the seeker sees only the capture-range circle,
+ * even if 众神之父赐我视野 was cast before or during it. When the blind window
+ * ends, the circle expands back over visionRampMs and blends into whatever
+ * eagle-eye state is still running, so recovery never jumps.
+ */
+export function seekerVisionAt(
+  skillUntil: number,
+  blindUntil: number,
+  now: number,
+): VisionState {
+  if (blindUntil > 0) {
+    const start = blindUntil - RULES.hiderCombatDurationMs;
+    if (now >= start && now < blindUntil) {
+      return { zoom: 1, fogFactor: 1, visionRadius: RULES.captureDistance };
+    }
+    if (now >= blindUntil && now < blindUntil + RULES.visionRampMs) {
+      const p = smoothstep((now - blindUntil) / RULES.visionRampMs);
+      const eye = eagleEyeAt(skillUntil, now);
+      const radius = RULES.captureDistance + (MAP_DIAGONAL - RULES.captureDistance) * p;
+      return {
+        zoom: 1 + (eye.zoom - 1) * p,
+        fogFactor: 1 + (eye.fogFactor - 1) * p,
+        visionRadius: radius >= MAP_DIAGONAL ? null : radius,
+      };
+    }
+  }
+  return { ...eagleEyeAt(skillUntil, now), visionRadius: null };
 }

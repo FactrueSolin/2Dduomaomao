@@ -1,5 +1,6 @@
 import type {
   ClientMessage,
+  CombatSkill,
   GameEvent,
   Role,
   ServerMessage,
@@ -30,6 +31,7 @@ export class Net {
   private pendingRoom = '';
   private name = '';
   private preferRole?: Role;
+  private preferCombat?: CombatSkill;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
   /** True once the server reports a fatal error (resume rejected): auto-reconnect
@@ -42,10 +44,11 @@ export class Net {
    * wide enough to observe and screenshot before automatic reconnect fires. */
   private retryDelayOverrideMs: number | null = null;
 
-  connect(room: string, name: string, preferRole?: Role): void {
+  connect(room: string, name: string, preferRole?: Role, preferCombat?: CombatSkill): void {
     this.pendingRoom = room;
     this.name = name;
     this.preferRole = preferRole;
+    this.preferCombat = preferCombat;
     this.fatal = false;
     this.removed = false;
     this.attempts = 0;
@@ -69,6 +72,7 @@ export class Net {
         type: 'join',
         name: this.name,
         preferRole: this.preferRole,
+        preferCombat: this.preferCombat,
         resumeId: this.playerId || undefined,
       });
       this.onStatus('open');

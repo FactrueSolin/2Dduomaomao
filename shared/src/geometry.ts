@@ -1,4 +1,4 @@
-import { TILE, isWallTile } from './map';
+import { TILE, WORLD_W, WORLD_H, isWallTile } from './map';
 import { RULES } from './rules';
 import type { Point } from './map';
 
@@ -230,4 +230,63 @@ export function hasLineOfSight(a: Point, b: Point): boolean {
 export function canCapture(seeker: Point, target: Point): boolean {
   const dist = Math.hypot(target.x - seeker.x, target.y - seeker.y);
   return dist <= RULES.captureDistance && hasLineOfSight(seeker, target);
+}
+
+/**
+ * Blink (闪现) landing along the facing direction, with the wall-pass feel:
+ *   - the nominal endpoint is dist px ahead (clamped to the world rect);
+ *   - if it sits in a wall, keep going THROUGH the wall to the first free spot
+ *     beyond it, so a max-range blink never wedges the player against a wall;
+ *   - the map boundary is absolute: extension stops at the world edge and the
+ *     landing backs off to the last free spot before it ("撞在墙上"), never
+ *     clipping outside the map.
+ * Pure + deterministic so the gold landing-dot preview and the server's
+ * authoritative teleport always agree.
+ */
+export function blinkLanding(x: number, y: number, dir: number, dist: number): Point {
+  const r = RULES.playerRadius;
+  const ux = Math.cos(dir);
+  const uy = Math.sin(dir);
+  const inBounds = (px: number, py: number): boolean =>
+    px >= r && px <= WORLD_W - r && py >= r && py <= WORLD_H - r;
+  const clampX = (v: number): number => Math.max(r, Math.min(WORLD_W - r, v));
+  const clampY = (v: number): number => Math.max(r, Math.min(WORLD_H - r, v));
+
+  const ex = clampX(x + ux * dist);
+  const ey = clampY(y + uy * dist);
+  if (!circleHitsWall(ex, ey, r)) return { x: ex, y: ey };
+
+  // Endpoint in a wall: extend through it until free, stopping at the map edge.
+  const step = 2;
+  const maxD = Math.hypot(WORLD_W, WORLD_H);
+  for (let d = dist + step; d <= maxD; d += step) {
+    const px = x + ux * d;
+    const py = y + uy * d;
+    if (!inBounds(px, py)) break;
+    if (!circleHitsWall(px, py, r)) return { x: px, y: py };
+  }
+  // Map edge reached while still in wall: back off toward the origin to the
+  // last free spot (the origin itself is always free, so this terminates).
+  for (let d = dist; d >= 0; d -= step) {
+    const px = clampX(x + ux * d);
+    const py = clampY(y + uy * d);
+    if (!circleHitsWall(px, py, r)) return { x: px, y: py };
+  }
+  return { x, y };
+}
+
+/**
+ * Bond (命运共同体) landing: beside the target teammate, offset toward the
+ * caster so the two circles do not fully overlap; falls back to the teammate's
+ * own (always walkable) position when the offset spot is blocked.
+ */
+export function bondLanding(target: Point, from: Point): Point {
+  const r = RULES.playerRadius;
+  const d = Math.hypot(from.x - target.x, from.y - target.y);
+  if (d > 1e-6) {
+    const ox = target.x + ((from.x - target.x) / d) * (r * 2 + 2);
+    const oy = target.y + ((from.y - target.y) / d) * (r * 2 + 2);
+    if (!circleHitsWall(ox, oy, r)) return { x: ox, y: oy };
+  }
+  return { x: target.x, y: target.y };
 }

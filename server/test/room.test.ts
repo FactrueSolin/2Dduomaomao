@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RULES, SPAWNS, type ServerMessage, type Snapshot } from '@hideseek/shared';
+import {
+  COLS,
+  ROWS,
+  RULES,
+  SPAWNS,
+  TILE,
+  circleHitsWall,
+  isWallTile,
+  type GameEvent,
+  type ServerMessage,
+  type Snapshot,
+} from '@hideseek/shared';
 import { Bus } from '../src/bus';
 import { Room, type RoomInput, type RoomOutput } from '../src/room';
 
@@ -34,7 +45,7 @@ afterEach(() => {
 });
 
 describe('round start countdown', () => {
-  it('locks movement for 3s and offsets the round timer accordingly', () => {
+  it('locks movement for 5s and offsets the round timer accordingly', () => {
     const { send, lastSnapshot } = setup();
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
@@ -61,11 +72,11 @@ describe('round start countdown', () => {
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
     vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
-    send('a', { type: 'skill' });
+    send('a', { type: 'skill', slot: 'escape' });
     vi.advanceTimersByTime(100);
     const me = lastSnapshot()!.players.find((p) => p.id === 'a')!;
     expect(me.skillUntil - Date.now()).toBe(RULES.seekerSkillDurationMs - 100);
-    send('a', { type: 'skill' }); // on cooldown: ignored
+    send('a', { type: 'skill', slot: 'escape' }); // on cooldown: ignored
     vi.advanceTimersByTime(100);
     expect(lastSnapshot()!.players.find((p) => p.id === 'a')!.skillUntil).toBe(me.skillUntil);
   });
@@ -75,8 +86,8 @@ describe('round start countdown', () => {
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
     vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
-    send('b', { type: 'skill' }); // hider: 5s window / 20s cooldown
-    send('a', { type: 'skill' }); // seeker: 3s window / 45s cooldown
+    send('b', { type: 'skill', slot: 'escape' }); // hider no-trail: 5s window / 20s cooldown
+    send('a', { type: 'skill', slot: 'escape' }); // seeker: 3s window / 45s cooldown
     vi.advanceTimersByTime(100);
     const snap = lastSnapshot()!;
     const hider = snap.players.find((p) => p.id === 'b')!;
@@ -323,5 +334,232 @@ describe('host & kick', () => {
     send('b', { type: 'start' });
     vi.advanceTimersByTime(100);
     expect(lastSnapshot()!.round.phase).toBe('playing');
+  });
+});
+
+// --- hider skill arbitration -------------------------------------------------
+
+/** Two adjacent walkable tile centers (map-agnostic fixture, 20px apart). */
+function adjacentFloorPair() {
+  for (let r = 1; r < ROWS - 1; r++) {
+    for (let c = 1; c < COLS - 2; c++) {
+      if (!isWallTile(c, r) && !isWallTile(c + 1, r)) {
+        return [
+          { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE },
+          { x: (c + 1.5) * TILE, y: (r + 0.5) * TILE },
+        ];
+      }
+    }
+  }
+  throw new Error('no adjacent-floor fixture');
+}
+
+/** A floor tile with 8+ open tiles to its right: a full-range blink fits. */
+function openFloorRun() {
+  for (let r = 1; r < ROWS - 1; r++) {
+    for (let c = 1; c < COLS - 9; c++) {
+      let open = true;
+      for (let k = 0; k <= 8; k++) if (isWallTile(c + k, r)) open = false;
+      if (open) return { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE };
+    }
+  }
+  throw new Error('no open-floor-run fixture');
+}
+
+/** Start a round and jump past the countdown; returns the unlocked snapshot. */
+function startedRound(send: (id: string, msg: RoomInput['msg']) => void, lastSnapshot: () => Snapshot | undefined) {
+  send('a', { type: 'start' });
+  vi.advanceTimersByTime(100);
+  vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
+  return lastSnapshot()!;
+}
+
+function skillEvents(outputs: RoomOutput[]): GameEvent[] {
+  return outputs
+    .filter((o) => o.msg.type === 'event' && o.msg.event.type === 'skill')
+    .map((o) => (o.msg.type === 'event' ? o.msg.event : null)!)
+    .filter((e): e is GameEvent => !!e && e.type === 'skill');
+}
+
+describe('hider combat skill draw', () => {
+  it('assigns every hider a random combat skill at round start; the seeker has none', () => {
+    const { send, lastSnapshot } = setup();
+    send('c', { type: 'join', name: 'C', preferRole: 'hider' });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const snap = lastSnapshot()!;
+    const valid = ['blind', 'haste', 'slow', 'blink', 'bond'];
+    for (const p of snap.players.filter((p) => p.role === 'hider')) {
+      expect(valid).toContain(p.attackSkill);
+    }
+    expect(snap.players.find((p) => p.role === 'seeker')!.attackSkill).toBeNull();
+  });
+
+  it('never deals the same combat skill twice in one round (full room)', () => {
+    const { send, lastSnapshot } = setup();
+    for (const id of ['c', 'd', 'e', 'f']) {
+      send(id, { type: 'join', name: id.toUpperCase(), preferRole: 'hider' });
+    }
+    for (let round = 0; round < 10; round++) {
+      send('a', { type: 'start' });
+      vi.advanceTimersByTime(100);
+      const skills = lastSnapshot()!
+        .players.filter((p) => p.role === 'hider')
+        .map((p) => p.attackSkill);
+      expect(skills).toHaveLength(5);
+      expect(new Set(skills).size).toBe(5);
+      vi.setSystemTime(lastSnapshot()!.round.endsAt + 1);
+      vi.advanceTimersByTime(100);
+    }
+  });
+
+  it('honors preferCombat in debug mode and resets it on toLobby', () => {
+    const { send, lastSnapshot } = setup();
+    send('b', { type: 'leave' });
+    vi.advanceTimersByTime(100);
+    send('b2', { type: 'join', name: 'B', preferRole: 'hider', preferCombat: 'blind' });
+    vi.advanceTimersByTime(100);
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b2')!.attackSkill).toBe('blind');
+    vi.setSystemTime(lastSnapshot()!.round.endsAt + 1);
+    vi.advanceTimersByTime(100);
+    send('a', { type: 'toLobby' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b2')!.attackSkill).toBeNull();
+  });
+
+  it('keeps no-trail on the escape slot independent of the combat cooldown', () => {
+    const { send, lastSnapshot } = setup();
+    startedRound(send, lastSnapshot);
+    send('b', { type: 'debug_skill', skill: 'blind' });
+    send('b', { type: 'skill', slot: 'attack' });
+    send('b', { type: 'skill', slot: 'escape' }); // no-trail still fires
+    vi.advanceTimersByTime(100);
+    const hider = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    expect(hider.skillUntil - Date.now()).toBe(RULES.hiderSkillDurationMs - 100);
+    expect(hider.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
+  });
+});
+
+describe('blind / slow targeting', () => {
+  it('blind hits the seeker in range with LOS and consumes the 45s cooldown', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    startedRound(send, lastSnapshot);
+    const [p1, p2] = adjacentFloorPair();
+    send('a', { type: 'move', x: p1.x, y: p1.y, dir: 0 });
+    send('b', { type: 'move', x: p2.x, y: p2.y, dir: 0 });
+    send('b', { type: 'debug_skill', skill: 'blind' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const snap = lastSnapshot()!;
+    const seeker = snap.players.find((p) => p.id === 'a')!;
+    const hider = snap.players.find((p) => p.id === 'b')!;
+    expect(seeker.blindUntil - Date.now()).toBe(RULES.hiderCombatDurationMs - 100);
+    expect(hider.attackUntil).toBe(0); // debuff lives on the seeker, not the caster
+    expect(hider.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
+    const ev = skillEvents(outputs).find((e) => e.type === 'skill' && e.kind === 'blind');
+    expect(ev && ev.type === 'skill' ? ev.hit : undefined).toBe(true);
+  });
+
+  it('blind whiffs out of range: no debuff, but the cooldown is still consumed', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    startedRound(send, lastSnapshot);
+    // Spawns are >= 600px apart, far beyond the 150px blind range.
+    send('b', { type: 'debug_skill', skill: 'blind' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const snap = lastSnapshot()!;
+    expect(snap.players.find((p) => p.id === 'a')!.blindUntil).toBe(0);
+    expect(snap.players.find((p) => p.id === 'b')!.attackReadyAt - Date.now()).toBe(
+      RULES.hiderCombatCooldownMs - 100,
+    );
+    const ev = skillEvents(outputs).find((e) => e.type === 'skill' && e.kind === 'blind');
+    expect(ev && ev.type === 'skill' ? ev.hit : undefined).toBe(false);
+  });
+
+  it('slow hits set the seeker slow window', () => {
+    const { send, lastSnapshot } = setup();
+    startedRound(send, lastSnapshot);
+    const [p1, p2] = adjacentFloorPair();
+    send('a', { type: 'move', x: p1.x, y: p1.y, dir: 0 });
+    send('b', { type: 'move', x: p2.x, y: p2.y, dir: 0 });
+    send('b', { type: 'debug_skill', skill: 'slow' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const seeker = lastSnapshot()!.players.find((p) => p.id === 'a')!;
+    expect(seeker.slowUntil - Date.now()).toBe(RULES.hiderCombatDurationMs - 100);
+    expect(seeker.blindUntil).toBe(0);
+  });
+
+  it('haste opens a 3s attack-slot window on the caster with a 45s cooldown', () => {
+    const { send, lastSnapshot } = setup();
+    startedRound(send, lastSnapshot);
+    send('b', { type: 'debug_skill', skill: 'haste' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const hider = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    expect(hider.attackUntil - Date.now()).toBe(RULES.hiderCombatDurationMs - 100);
+    expect(hider.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
+    expect(hider.skillUntil).toBe(0); // escape slot untouched
+  });
+});
+
+describe('teleport skills', () => {
+  it('blink moves the caster to the authoritative landing and broadcasts it', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    startedRound(send, lastSnapshot);
+    const p1 = openFloorRun();
+    send('b', { type: 'move', x: p1.x, y: p1.y, dir: 0 });
+    send('b', { type: 'debug_skill', skill: 'blink' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const hider = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    const ev = skillEvents(outputs).find((e) => e.type === 'skill' && e.kind === 'blink');
+    const tp = ev && ev.type === 'skill' ? ev.teleport : undefined;
+    expect(tp).toBeDefined();
+    expect(hider.x).toBe(tp!.x);
+    expect(hider.y).toBe(tp!.y);
+    // Open floor: the full 5x-capture distance applies.
+    expect(hider.x - p1.x).toBeCloseTo(RULES.captureDistance * RULES.hiderSkillRangeMult, 1);
+    expect(hider.y).toBeCloseTo(p1.y, 1);
+    expect(circleHitsWall(hider.x, hider.y, RULES.playerRadius)).toBe(false);
+  });
+
+  it('bond refuses to fire without a teammate in range (no cooldown burned)', () => {
+    const { send, lastSnapshot } = setup();
+    startedRound(send, lastSnapshot);
+    // b stays at its spawn, >= 600px from the seeker and any teammate spot.
+    send('b', { type: 'debug_skill', skill: 'bond' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const hider = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    expect(hider.attackReadyAt).toBe(0);
+  });
+
+  it('bond teleports beside the farthest teammate inside the range', () => {
+    const { send, lastSnapshot } = setup();
+    send('c', { type: 'join', name: 'C', preferRole: 'hider' });
+    send('d', { type: 'join', name: 'D', preferRole: 'hider' });
+    startedRound(send, lastSnapshot);
+    const [p1, p2] = adjacentFloorPair();
+    // c close to b (20px), d a bit farther but still inside the 210px range.
+    send('b', { type: 'move', x: p1.x, y: p1.y, dir: 0 });
+    send('c', { type: 'move', x: p2.x, y: p2.y, dir: 0 });
+    send('d', { type: 'move', x: p1.x + 100, y: p1.y, dir: 0 });
+    vi.advanceTimersByTime(100);
+    const before = lastSnapshot()!.players.find((p) => p.id === 'd')!;
+    // d's spot must be walkable for the fixture to be meaningful; snap it if not.
+    send('b', { type: 'debug_skill', skill: 'bond' });
+    send('b', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const snap = lastSnapshot()!;
+    const b = snap.players.find((p) => p.id === 'b')!;
+    const d = snap.players.find((p) => p.id === 'd')!;
+    // Farthest in-range teammate wins: d (100px) over c (20px), when d is in range.
+    const dInRange = Math.hypot(before.x - p1.x, before.y - p1.y) <= RULES.captureDistance * RULES.bondRangeMult;
+    const target = dInRange ? d : snap.players.find((p) => p.id === 'c')!;
+    expect(Math.hypot(b.x - target.x, b.y - target.y)).toBeLessThanOrEqual(RULES.playerRadius * 2 + 3);
+    expect(b.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
   });
 });

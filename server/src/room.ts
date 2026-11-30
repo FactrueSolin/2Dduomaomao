@@ -3,9 +3,15 @@ import {
   SPAWNS,
   WORLD_W,
   WORLD_H,
-  skillCooldownFor,
-  skillDurationFor,
+  COMBAT_SKILLS,
+  dealCombatSkills,
+  escapeSkillFor,
+  hasLineOfSight,
+  blinkLanding,
+  bondLanding,
+  bondTargetFor,
   type ClientMessage,
+  type CombatSkill,
   type GameEvent,
   type PlayerState,
   type RoundResult,
@@ -21,6 +27,8 @@ export type RoomOutput = { to?: string; msg: ServerMessage; close?: boolean };
 
 interface Player extends PlayerState {
   preferRole?: 'seeker' | 'hider';
+  /** DEBUG_ROLES only: requested combat skill for deterministic screenshots. */
+  preferCombat?: CombatSkill;
   /** Server-time ms when the socket dropped (0 while connected). */
   disconnectedAt: number;
 }
@@ -96,6 +104,11 @@ export class Room {
         connected: p.connected,
         skillUntil: p.skillUntil,
         skillReadyAt: p.skillReadyAt,
+        attackSkill: p.attackSkill,
+        attackUntil: p.attackUntil,
+        attackReadyAt: p.attackReadyAt,
+        blindUntil: p.blindUntil,
+        slowUntil: p.slowUntil,
       })),
       round: { ...this.round },
     };
@@ -104,11 +117,13 @@ export class Room {
   private handle({ clientId, msg }: RoomInput): void {
     switch (msg.type) {
       case 'join':
-        return this.join(clientId, msg.name, msg.preferRole, msg.resumeId);
+        return this.join(clientId, msg.name, msg.preferRole, msg.resumeId, msg.preferCombat);
       case 'disconnect':
         return this.disconnect(clientId);
       case 'debug_end':
         return this.debugEnd(msg.result);
+      case 'debug_skill':
+        return this.debugSkill(clientId, msg.skill);
       case 'move':
         return this.move(clientId, msg.x, msg.y, msg.dir);
       case 'start':
@@ -116,7 +131,7 @@ export class Room {
       case 'toLobby':
         return this.toLobby();
       case 'skill':
-        return this.skill(clientId);
+        return this.skill(clientId, msg.slot);
       case 'capture':
         return this.capture(clientId, msg.targetId);
       case 'kick':
@@ -144,6 +159,7 @@ export class Room {
     rawName: string,
     preferRole?: 'seeker' | 'hider',
     resumeId?: string,
+    preferCombat?: CombatSkill,
   ): void {
     // Reconnect resume: reattach a dropped player inside the grace window,
     // keeping id/role/position. Allowed mid-round (unlike a fresh join).
@@ -187,8 +203,14 @@ export class Room {
       connected: true,
       skillUntil: 0,
       skillReadyAt: 0,
+      attackSkill: null,
+      attackUntil: 0,
+      attackReadyAt: 0,
+      blindUntil: 0,
+      slowUntil: 0,
       disconnectedAt: 0,
       preferRole: this.debugRoles ? preferRole : undefined,
+      preferCombat: this.debugRoles ? preferCombat : undefined,
     };
     this.players.set(clientId, player);
     this.sockets.set(clientId, clientId);
@@ -302,10 +324,21 @@ export class Room {
         Math.hypot(a.x - SPAWNS.seeker.x, a.y - SPAWNS.seeker.y),
     );
     let hiderIndex = 0;
+    const hiders = players.filter((p) => p !== seeker);
+    // Unique draw per round: no two hiders share a combat skill. Debug
+    // preferences are honored when still available (screenshot determinism).
+    const deals = dealCombatSkills(
+      hiders.map((p) => (this.debugRoles ? (p.preferCombat ?? null) : null)),
+    );
     for (const p of players) {
       p.captured = false;
       p.skillUntil = 0;
       p.skillReadyAt = 0;
+      p.attackUntil = 0;
+      p.attackReadyAt = 0;
+      p.blindUntil = 0;
+      p.slowUntil = 0;
+      p.attackSkill = null;
       p.dir = 0;
       if (p === seeker) {
         p.role = 'seeker';
@@ -313,6 +346,8 @@ export class Room {
         p.y = SPAWNS.seeker.y;
       } else {
         p.role = 'hider';
+        // Every hider keeps 无痕 on O; the ATTACK slot gets its dealt skill.
+        p.attackSkill = deals[hiders.indexOf(p)];
         const spawn = hiderSpawns[hiderIndex++ % hiderSpawns.length];
         p.x = spawn.x;
         p.y = spawn.y;
@@ -347,25 +382,95 @@ export class Room {
       p.captured = false;
       p.skillUntil = 0;
       p.skillReadyAt = 0;
+      p.attackSkill = null;
+      p.attackUntil = 0;
+      p.attackReadyAt = 0;
+      p.blindUntil = 0;
+      p.slowUntil = 0;
     }
   }
 
-  private skill(clientId: string): void {
+  /**
+   * Skill arbitration, per semantic slot. The server owns everything that must
+   * be globally consistent: cooldowns, effect windows, blind/slow debuffs on
+   * the seeker (hit = range + LOS from authoritative positions) and teleport
+   * landings. Clients render the outcome from the snapshot/event stream.
+   *   escape (O): hider 无痕 (always) / seeker 众神之父赐我视野
+   *   attack (I): the hider's drawn combat skill (seeker attack = capture)
+   */
+  private skill(clientId: string, slot: 'attack' | 'escape'): void {
     const player = this.playerFor(clientId);
     const now = Date.now();
     if (!player || this.round.phase !== 'playing') return;
     if (now < this.round.startsAt) return; // countdown lock
     if (player.captured) return;
-    // Both roles have a skill: hider = no-trail window, seeker = eagle-eye
-    // (no fog + zoom-out). Per-role duration/cooldown arbitration.
-    if (now < player.skillReadyAt) return;
-    player.skillUntil = now + skillDurationFor(player.role);
-    player.skillReadyAt = now + skillCooldownFor(player.role);
+
+    if (slot === 'escape') {
+      const def = escapeSkillFor(player.role);
+      if (now < player.skillReadyAt) return;
+      player.skillUntil = now + def.durationMs;
+      player.skillReadyAt = now + def.cooldownMs;
+      this.event({
+        type: 'skill',
+        playerId: player.id,
+        kind: def.kind,
+        until: player.skillUntil,
+        readyAt: player.skillReadyAt,
+      });
+      return;
+    }
+
+    if (player.role !== 'hider' || !player.attackSkill) return;
+    const def = COMBAT_SKILLS[player.attackSkill];
+    if (now < player.attackReadyAt) return;
+
+    let hit: boolean | undefined;
+    let teleport: { x: number; y: number } | undefined;
+    let bondTargetId: string | undefined;
+    switch (def.kind) {
+      case 'haste':
+        player.attackUntil = now + def.durationMs;
+        break;
+      case 'blind':
+      case 'slow': {
+        // Can whiff: out of range or behind a wall still consumes the cooldown.
+        const seeker = [...this.players.values()].find((p) => p.role === 'seeker');
+        hit =
+          !!seeker &&
+          Math.hypot(seeker.x - player.x, seeker.y - player.y) <= (def.rangePx ?? 0) &&
+          hasLineOfSight(player, seeker);
+        if (hit && seeker) {
+          if (def.kind === 'blind') seeker.blindUntil = now + def.durationMs;
+          else seeker.slowUntil = now + def.durationMs;
+        }
+        break;
+      }
+      case 'blink':
+        teleport = blinkLanding(player.x, player.y, player.dir, def.rangePx ?? 0);
+        player.x = teleport.x;
+        player.y = teleport.y;
+        break;
+      case 'bond': {
+        // Cannot whiff: no teammate in range -> no cast, no cooldown.
+        const target = bondTargetFor(player.id, player, [...this.players.values()]);
+        if (!target) return;
+        teleport = bondLanding(target, player);
+        player.x = teleport.x;
+        player.y = teleport.y;
+        bondTargetId = target.id;
+        break;
+      }
+    }
+    player.attackReadyAt = now + def.cooldownMs;
     this.event({
       type: 'skill',
       playerId: player.id,
-      until: player.skillUntil,
-      readyAt: player.skillReadyAt,
+      kind: def.kind,
+      until: player.attackUntil,
+      readyAt: player.attackReadyAt,
+      hit,
+      teleport,
+      targetId: bondTargetId,
     });
   }
 
@@ -412,5 +517,17 @@ export class Room {
   private debugEnd(result: RoundResult): void {
     if (!this.debugRoles) return;
     this.endRound(result);
+  }
+
+  /** Screenshot-only hook (DEBUG_ROLES=1): force a hider's combat skill and
+   * reset its cooldown so each skill can be choreographed within one round. */
+  private debugSkill(clientId: string, skill: CombatSkill): void {
+    if (!this.debugRoles) return;
+    const player = this.playerFor(clientId);
+    if (!player || player.role !== 'hider' || this.round.phase !== 'playing') return;
+    if (!COMBAT_SKILLS[skill]) return;
+    player.attackSkill = skill;
+    player.attackUntil = 0;
+    player.attackReadyAt = 0;
   }
 }

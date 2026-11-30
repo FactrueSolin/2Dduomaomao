@@ -59,13 +59,27 @@
         ></span>
         <span id="timer" class="font-semibold tabular-nums"></span>
         <span id="aliveCount" class="text-gray-500"></span>
+        <span
+          id="debuffBadge"
+          class="hidden font-medium px-3 py-0.5 rounded-full border text-sm bg-purple-50 text-purple-600 border-purple-200"
+        ></span>
       </div>
-      <div id="countdown" class="hidden absolute inset-0 flex items-center justify-center pointer-events-none">
+      <div id="countdown" class="hidden absolute inset-0 flex flex-col items-center justify-center gap-6 pointer-events-none">
         <span
           class="text-8xl font-bold text-black/70 tabular-nums drop-shadow-[0_2px_16px_rgba(255,255,255,0.95)]"
         ></span>
+        <div
+          id="countdownSkill"
+          class="bg-white/95 backdrop-blur-sm border border-gray-200 rounded-2xl shadow-sm px-6 py-4 max-w-lg flex flex-col gap-3"
+        ></div>
       </div>
       <div id="actions" class="absolute bottom-7 left-1/2 -translate-x-1/2 flex gap-3 pointer-events-auto">
+        <button
+          id="attackSkillBtn"
+          class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
+        >
+          攻击技能<small class="text-[11px] font-normal opacity-70">I</small>
+        </button>
         <button
           id="skillBtn"
           class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
@@ -76,7 +90,7 @@
           id="seekerSkillBtn"
           class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
         >
-          鹰眼视野<small class="text-[11px] font-normal opacity-70">O</small>
+          众神之父赐我视野<small class="text-[11px] font-normal opacity-70">O</small>
         </button>
         <button
           id="captureBtn"
@@ -87,7 +101,7 @@
         </button>
       </div>
       <div id="hint" class="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs text-gray-400">
-        WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能 · P 预留
+        WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 预留
       </div>
     </div>
 
@@ -103,10 +117,10 @@
         </div>
         <h1 class="text-3xl font-bold">2D 躲猫猫</h1>
         <p class="text-sm text-gray-500 text-center leading-relaxed">
-          追击者迷雾视野 · 逃跑者无痕技能 · 实时联机
+          追击者迷雾视野 · 逃跑者无痕 + 随机进攻技能 · 实时联机
         </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
-          WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
+          WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 特殊预留
         </p>
         <label class="flex flex-col gap-1 text-sm text-gray-600 w-full">
           昵称
@@ -162,12 +176,12 @@
             复制邀请链接
           </button>
         </div>
-        <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者</p>
+        <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者（无痕常驻 + 随机进攻技能）</p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
           首位加入者为房主，可踢出成员、开始游戏 · 邀请链接自动填好房间号与昵称
         </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
-          WASD / 方向键移动 · I 攻击（追击者捕捉） · O 技能（无痕 / 鹰眼） · P 特殊预留
+          WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 特殊预留
         </p>
         <button
           id="leaveBtn"

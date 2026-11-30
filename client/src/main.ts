@@ -1,4 +1,14 @@
-import { hasLineOfSight, type GameEvent, type Role } from '@hideseek/shared';
+import {
+  COMBAT_SKILLS,
+  FUNCTION_KEYS,
+  NOTRAIL_SKILL,
+  SEEKER_SKILL,
+  displayName,
+  hasLineOfSight,
+  type CombatSkill,
+  type GameEvent,
+  type Role,
+} from '@hideseek/shared';
 import { Net } from './net';
 import { Game } from './game';
 import { Renderer } from './render';
@@ -11,8 +21,10 @@ declare global {
       nearestFloor: (x: number, y: number) => { x: number; y: number };
       action: () => void;
       skill: () => void;
+      attackSkill: () => void;
       drop: (minRetryDelayMs?: number) => void;
       debugEnd: (result: 'seeker_win' | 'hiders_win') => void;
+      debugSkill: (skill: CombatSkill) => void;
       los: (ax: number, ay: number, bx: number, by: number) => boolean;
       start: () => void;
       toLobby: () => void;
@@ -39,6 +51,7 @@ const leaveBtn = $<HTMLButtonElement>('leaveBtn');
 const againBtn = $<HTMLButtonElement>('againBtn');
 const lobbyBtn = $<HTMLButtonElement>('lobbyBtn');
 const skillBtn = $<HTMLButtonElement>('skillBtn');
+const attackSkillBtn = $<HTMLButtonElement>('attackSkillBtn');
 const seekerSkillBtn = $<HTMLButtonElement>('seekerSkillBtn');
 const captureBtn = $<HTMLButtonElement>('captureBtn');
 const playerList = $<HTMLUListElement>('playerList');
@@ -60,7 +73,8 @@ function toast(text: string): void {
 }
 
 function nameOf(id: string): string {
-  return net.latest?.players.find((p) => p.id === id)?.name ?? '???';
+  const p = net.latest?.players.find((pl) => pl.id === id);
+  return p ? displayName(p) : '???';
 }
 
 /** Clipboard API needs a secure context; LAN play over plain http falls back
@@ -121,12 +135,50 @@ net.onEvent = (event: GameEvent) => {
       toast(`「${nameOf(event.seekerId)}」抓住了「${nameOf(event.targetId)}」！`);
       break;
     case 'skill': {
-      const role = net.latest?.players.find((p) => p.id === event.playerId)?.role;
-      toast(
-        role === 'seeker'
-          ? `「${nameOf(event.playerId)}」发动鹰眼：3s 无迷雾 + 镜头拉远 ×3`
-          : `「${nameOf(event.playerId)}」发动无痕技能（5 秒）`,
-      );
+      // Blink/bond: the server's landing is authoritative for the caster.
+      if (event.teleport && event.playerId === net.playerId) {
+        game.applyTeleport(event.teleport.x, event.teleport.y);
+      }
+      const mine = event.playerId === net.playerId;
+      const iAmSeeker = net.me()?.role === 'seeker';
+      const who = `「${nameOf(event.playerId)}」`;
+      switch (event.kind) {
+        case 'seeker':
+          toast(`${who}发动「${SEEKER_SKILL.name}」`);
+          break;
+        case 'notrail':
+          toast(`${who}发动无痕技能（${NOTRAIL_SKILL.durationMs / 1000} 秒）`);
+          break;
+        case 'haste':
+          toast(`${who}发动加速：${COMBAT_SKILLS.haste.durationMs / 1000}s 移速 +100%`);
+          break;
+        case 'blind':
+          if (mine) {
+            toast(event.hit ? '致盲命中！追击者视野缩小到捕捉范围 3s' : '致盲未命中（超出范围或隔墙）');
+          } else if (iAmSeeker && event.hit) {
+            toast('你被致盲了！视野缩小到捕捉范围 3s');
+          } else {
+            toast(`${who}发动了致盲`);
+          }
+          break;
+        case 'slow':
+          if (mine) {
+            toast(event.hit ? '减速命中！追击者移速下降 3s' : '减速未命中（超出范围或隔墙）');
+          } else if (iAmSeeker && event.hit) {
+            toast('你被减速了！移速降到逃跑者的 90%，持续 3s');
+          } else {
+            toast(`${who}发动了减速`);
+          }
+          break;
+        case 'blink':
+          toast(`${who}发动闪现`);
+          break;
+        case 'bond':
+          toast(
+            `${who}发动命运共同体，瞬移到「${event.targetId ? nameOf(event.targetId) : '队友'}」身边`,
+          );
+          break;
+      }
       break;
     }
     case 'round_start':
@@ -199,7 +251,8 @@ function join(): void {
   createBtn.disabled = true;
   joinBtn.textContent = '连接中…';
   const preferRole = params.get('role') as Role | null;
-  net.connect(room, name, preferRole ?? undefined);
+  const preferCombat = params.get('skill') as CombatSkill | null;
+  net.connect(room, name, preferRole ?? undefined, preferCombat ?? undefined);
 }
 
 /** Create = join a freshly generated code; the server seats the first joiner
@@ -232,8 +285,9 @@ inviteBtn.addEventListener('click', async () => {
 });
 againBtn.addEventListener('click', () => net.send({ type: 'start' }));
 lobbyBtn.addEventListener('click', () => net.send({ type: 'toLobby' }));
-skillBtn.addEventListener('click', () => game.useSkill());
-seekerSkillBtn.addEventListener('click', () => game.useSkill());
+skillBtn.addEventListener('click', () => game.useSkill('escape'));
+attackSkillBtn.addEventListener('click', () => game.useSkill('attack'));
+seekerSkillBtn.addEventListener('click', () => game.useSkill('escape'));
 captureBtn.addEventListener('click', () => game.action());
 
 // Help page (player-facing guide): header button opens it; Esc / backdrop /
@@ -265,9 +319,11 @@ if (params.get('test') === '1') {
     teleport: (x, y) => game.teleport(x, y),
     nearestFloor: (x, y) => game.nearestFloor(x, y),
     action: () => game.action(),
-    skill: () => game.useSkill(),
+    skill: () => game.useSkill('escape'),
+    attackSkill: () => game.useSkill('attack'),
     drop: (minRetryDelayMs) => net.debugDrop(minRetryDelayMs),
     debugEnd: (result) => net.send({ type: 'debug_end', result }),
+    debugSkill: (skill) => net.send({ type: 'debug_skill', skill }),
     los: (ax, ay, bx, by) => hasLineOfSight({ x: ax, y: ay }, { x: bx, y: by }),
     start: () => net.send({ type: 'start' }),
     toLobby: () => net.send({ type: 'toLobby' }),
@@ -280,6 +336,8 @@ if (params.get('test') === '1') {
       me: net.me(),
       players: net.latest?.players,
       captureTargetId: game.captureTargetId,
+      bondTargetId: game.bondTargetId,
+      flashTarget: game.flashTarget,
       round: net.latest?.round,
       serverNow: net.serverNow(),
       trailOldestAgeMs: (() => {
@@ -362,11 +420,23 @@ function updateHud(): void {
   }
 
   const badge = $('roleBadge');
-  badge.textContent = me.role === 'seeker' ? '追击者' : '逃跑者';
+  badge.textContent =
+    me.role === 'seeker'
+      ? '追击者'
+      : me.attackSkill
+        ? `逃跑者 · ${COMBAT_SKILLS[me.attackSkill].name}`
+        : '逃跑者';
   badge.classList.toggle('badge-seeker', me.role === 'seeker');
   badge.classList.toggle('badge-hider', me.role === 'hider');
 
   const serverNow = net.serverNow();
+
+  // Seeker debuff indicator (blind / slow), visible while the effects run.
+  const debuff = $('debuffBadge');
+  const blinded = me.role === 'seeker' && me.blindUntil > serverNow;
+  const slowed = me.role === 'seeker' && me.slowUntil > serverNow;
+  debuff.classList.toggle('hidden', !blinded && !slowed);
+  debuff.textContent = [blinded ? '被致盲' : '', slowed ? '被减速' : ''].filter(Boolean).join(' · ');
   if (phase === 'playing') {
     // Round clock starts at unlock; during the countdown it stays at full time.
     const remain = Math.max(0, snap.round.endsAt - Math.max(serverNow, snap.round.startsAt));
@@ -378,7 +448,9 @@ function updateHud(): void {
   const hiders = snap.players.filter((p) => p.role === 'hider');
   $('aliveCount').textContent = `逃跑者 ${hiders.filter((p) => !p.captured).length}/${hiders.length}`;
 
-  // Start countdown: big number while movement is locked.
+  // Start countdown: big number while movement is locked, with a card below
+  // introducing THIS player's skills: hiders see 无痕 (O, always) plus their
+  // drawn combat skill (I); seekers see 众神之父赐我视野 (O).
   const locked = phase === 'playing' && serverNow < snap.round.startsAt;
   const countdown = $('countdown');
   countdown.classList.toggle('hidden', !locked);
@@ -386,13 +458,48 @@ function updateHud(): void {
     countdown.firstElementChild!.textContent = String(
       Math.ceil((snap.round.startsAt - serverNow) / 1000),
     );
+    const card = $('countdownSkill');
+    const cardKey = `${me.role}:${me.attackSkill ?? ''}`;
+    if (card.dataset.key !== cardKey) {
+      card.dataset.key = cardKey;
+      card.replaceChildren();
+      const rows =
+        me.role === 'seeker'
+          ? [{ slot: FUNCTION_KEYS.escape.label, def: SEEKER_SKILL, note: '' }]
+          : [
+              { slot: FUNCTION_KEYS.escape.label, def: NOTRAIL_SKILL, note: '（常驻）' },
+              ...(me.attackSkill
+                ? [
+                    {
+                      slot: FUNCTION_KEYS.attack.label,
+                      def: COMBAT_SKILLS[me.attackSkill],
+                      note: '（本局随机）',
+                    },
+                  ]
+                : []),
+            ];
+      for (const row of rows) {
+        const wrap = document.createElement('div');
+        wrap.className = 'text-left';
+        const title = document.createElement('div');
+        title.className = 'font-semibold text-base mb-0.5';
+        title.textContent = `${row.slot} · ${row.def.name}${row.note}`;
+        const body = document.createElement('p');
+        body.className = 'text-sm text-gray-600 leading-relaxed';
+        body.textContent = `${row.def.summary}。冷却 ${row.def.cooldownMs / 1000}s。`;
+        wrap.append(title, body);
+        card.appendChild(wrap);
+      }
+    }
   }
 
-  // Action buttons: capture + eagle-eye for seekers, no-trail for hiders.
+  // Action buttons: seekers get capture (I) + 众神之父赐我视野 (O); hiders get
+  // their drawn combat skill (I) + 无痕 (O).
   const active = me.skillUntil > serverNow;
   const cd = Math.max(0, me.skillReadyAt - serverNow);
   const unlocked = serverNow >= snap.round.startsAt;
   skillBtn.classList.toggle('hidden', me.role !== 'hider');
+  attackSkillBtn.classList.toggle('hidden', me.role !== 'hider');
   seekerSkillBtn.classList.toggle('hidden', me.role !== 'seeker');
   captureBtn.classList.toggle('hidden', me.role !== 'seeker');
   if (me.role === 'seeker') {
@@ -403,13 +510,13 @@ function updateHud(): void {
     seekerSkillBtn.classList.toggle('skill-active', active);
     seekerSkillBtn.classList.toggle('skill-ready', !active && cd === 0 && unlocked && !me.captured);
     seekerSkillBtn.childNodes[0].textContent = active
-      ? '鹰眼中…'
+      ? '视野全开中…'
       : cd > 0
         ? `冷却 ${Math.ceil(cd / 1000)}s`
-        : '鹰眼视野';
+        : SEEKER_SKILL.name;
   } else {
-    // Not disabled while active: the shimmer state must stay fully visible;
-    // pressing during the active window is a no-op (server rejects it).
+    // O: 无痕, always available. Not disabled while active: the shimmer state
+    // must stay fully visible; pressing during the window is a server no-op.
     skillBtn.disabled = (!active && cd > 0) || me.captured || phase !== 'playing' || !unlocked;
     skillBtn.classList.toggle('skill-active', active);
     skillBtn.classList.toggle('skill-ready', !active && cd === 0 && !me.captured);
@@ -418,6 +525,24 @@ function updateHud(): void {
       : cd > 0
         ? `冷却 ${Math.ceil(cd / 1000)}s`
         : '无痕技能';
+    // I: the drawn combat skill.
+    const def = me.attackSkill ? COMBAT_SKILLS[me.attackSkill] : null;
+    const aActive = me.attackUntil > serverNow;
+    const aCd = Math.max(0, me.attackReadyAt - serverNow);
+    // Bond only lights up with a teammate inside the range (cannot whiff).
+    const bondReady = !def?.needsTeammate || !!game.bondTargetId;
+    attackSkillBtn.disabled =
+      (!aActive && aCd > 0) || me.captured || phase !== 'playing' || !unlocked || !bondReady || !def;
+    attackSkillBtn.classList.toggle('skill-active', aActive);
+    attackSkillBtn.classList.toggle(
+      'skill-ready',
+      !aActive && aCd === 0 && !me.captured && bondReady && unlocked && phase === 'playing' && !!def,
+    );
+    attackSkillBtn.childNodes[0].textContent = aActive
+      ? '加速中…'
+      : aCd > 0
+        ? `冷却 ${Math.ceil(aCd / 1000)}s`
+        : (def?.name ?? '攻击技能');
   }
 
   if (phase === 'ended') {

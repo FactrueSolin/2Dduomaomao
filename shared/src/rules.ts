@@ -19,8 +19,21 @@ export const RULES = {
   trailDurationMs: 15000,
   /** Hider no-trail skill: length of the suppression window. */
   hiderSkillDurationMs: 5000,
-  /** Hider skill cooldown measured from activation. */
+  /** Hider no-trail skill cooldown measured from activation. */
   hiderSkillCooldownMs: 20000,
+  /** Cooldown of the newer hider skills (blind/haste/slow/blink/bond), from activation. */
+  hiderCombatCooldownMs: 45000,
+  /** Effect length of the newer timed hider skills: haste window on the caster,
+   * blind/slow debuff window on the seeker. */
+  hiderCombatDurationMs: 3000,
+  /** Blind/slow targeting range and blink distance, as a multiple of captureDistance. */
+  hiderSkillRangeMult: 5,
+  /** Bond (命运共同体) range as a multiple of captureDistance. */
+  bondRangeMult: 7,
+  /** Haste (加速): top-speed multiplier while active. */
+  hasteSpeedMult: 2,
+  /** Slowed seeker top speed as a fraction of the HIDER base speed. */
+  slowedSeekerSpeedRatio: 0.9,
   /** Seeker eagle-eye skill: length of the no-fog + zoom-out window. */
   seekerSkillDurationMs: 3000,
   /** Seeker skill cooldown measured from activation. */
@@ -42,8 +55,9 @@ export const RULES = {
   reconnectGraceMs: 30000,
   /** Round length; hiders win when it expires with any hider free. */
   roundDurationMs: 180000,
-  /** Movement-locked countdown at round start. */
-  startCountdownMs: 3000,
+  /** Movement-locked countdown at round start; the HUD introduces each
+   * player's assigned skill below the big number while it runs. */
+  startCountdownMs: 5000,
   /** Player collision radius, px (fits 1-tile maintenance tunnels). */
   playerRadius: 7,
   maxHiders: 5,
@@ -57,12 +71,4 @@ export type Role = 'seeker' | 'hider';
 
 export function speedForRole(role: Role): number {
   return role === 'seeker' ? RULES.seekerSpeed : RULES.hiderSpeed;
-}
-
-export function skillDurationFor(role: Role): number {
-  return role === 'seeker' ? RULES.seekerSkillDurationMs : RULES.hiderSkillDurationMs;
-}
-
-export function skillCooldownFor(role: Role): number {
-  return role === 'seeker' ? RULES.seekerSkillCooldownMs : RULES.hiderSkillCooldownMs;
 }

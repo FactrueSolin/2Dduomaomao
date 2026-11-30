@@ -1,7 +1,8 @@
 /**
  * Automated visual inspection: boots server + client, joins a seeker bot and
  * a hider bot into a private room, drives them through the key gameplay
- * moments and saves screenshots to ./screenshots for human review.
+ * moments (including every hider combat skill via DEBUG_ROLES hooks) and
+ * saves screenshots to ./screenshots for human review.
  *
  * Run: pnpm screenshots   (requires: pnpm exec playwright install chromium)
  */
@@ -173,9 +174,26 @@ async function main() {
   await waitUntil(hider, playing, 'round started (hider)');
   await sleep(400);
 
-  // 01: start countdown — movement must be locked server-side.
+  // 01: start countdown (5s) — movement must be locked server-side, and the
+  // card below the number introduces each player's skills.
   await shot(seeker, '01-start-countdown.png');
   const opening = await seeker.evaluate(() => window.__test.state());
+  const countdownLeft = opening.round.startsAt - opening.serverNow;
+  if (countdownLeft < 4000 || countdownLeft > 5000) {
+    throw new Error(`start countdown must be 5s (saw ${countdownLeft}ms left)`);
+  }
+  const seekerCard = await seeker.evaluate(
+    () => document.getElementById('countdownSkill').textContent,
+  );
+  if (!seekerCard.includes('众神之父赐我视野')) {
+    throw new Error('seeker countdown card must introduce the renamed vision skill');
+  }
+  const hiderCard = await hider.evaluate(
+    () => document.getElementById('countdownSkill').textContent,
+  );
+  if (!hiderCard.includes('无痕') || !hiderCard.includes('（本局随机）')) {
+    throw new Error('hider countdown card must introduce no-trail AND the drawn combat skill');
+  }
   const seekerSpawn = opening.players.find((p) => p.role === 'seeker');
   const hiderSpawn = opening.players.find((p) => p.role === 'hider');
   // Lock check teleports the SEEKER (seekers leave no trail, so no stub
@@ -276,8 +294,14 @@ async function main() {
   }
   await shot(hider, '07-hider-trail-gap.png');
 
-  // 08-10: seeker eagle-eye — animated camera zoom-OUT x3 (map appears 3x
-  // smaller); fog stays wall-only (no distance cap, no vision circle).
+  // 08-10: seeker 众神之父赐我视野 — animated camera zoom-OUT x3 (map appears
+  // 3x smaller); fog stays wall-only (no distance cap, no vision circle).
+  const seekerBtnText = await seeker.evaluate(
+    () => document.getElementById('seekerSkillBtn').textContent,
+  );
+  if (!seekerBtnText.includes('众神之父赐我视野')) {
+    throw new Error(`seeker skill button must use the new name: ${seekerBtnText}`);
+  }
   await seeker.evaluate(() => window.__test.skill());
   await sleep(800); // hold phase: zoomed out, wall-only fog
   await shot(seeker, '08-seeker-skill-zoomout.png');
@@ -371,6 +395,197 @@ async function main() {
     throw new Error('reconnect did not preserve position');
   }
 
+  // 21-31: hider combat skills (I slot). A teammate bot joins so bond has a
+  // target; DEBUG_ROLES hooks force each skill deterministically.
+  const teammate = await context.newPage();
+  await teammate.goto(`${base}?room=shot&name=队友Bot&role=hider&auto=1&test=1`);
+  await waitUntil(teammate, joined, 'teammate joined');
+  await waitUntil(seeker, () => window.__test.state().players.length === 3, 'host sees teammate');
+  await seeker.evaluate(() => window.__test.start());
+  await waitUntil(seeker, playing, 'third round started');
+  await waitUntil(hider, playing, 'third round started (hider)');
+  await waitUntil(teammate, playing, 'third round started (teammate)');
+  await waitUntil(seeker, unlocked, 'third round unlocked');
+  await waitUntil(hider, unlocked, 'third round unlocked (hider)');
+
+  const setCombat = async (page, kind) => {
+    await page.evaluate((k) => window.__test.debugSkill(k), kind);
+    const start = Date.now();
+    while (Date.now() - start < 15000) {
+      const ok = await page.evaluate((k) => {
+        const s = window.__test.state();
+        return !!s.me && s.me.attackSkill === k && s.serverNow >= s.me.attackReadyAt;
+      }, kind);
+      if (ok) return;
+      await sleep(100);
+    }
+    throw new Error(`combat skill ${kind} not ready`);
+  };
+  const seekerPos = async () => {
+    const s = await seeker.evaluate(() => window.__test.state());
+    const me = s.players.find((p) => p.id === s.playerId);
+    return { x: me.x, y: me.y };
+  };
+  const spotInRange = async (page, target, maxDist) => {
+    for (const d of [maxDist - 20, maxDist - 50, 80, 60]) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const cand = await snap(page, target.x + Math.cos(ang) * d, target.y + Math.sin(ang) * d);
+        const dist = Math.hypot(cand.x - target.x, cand.y - target.y);
+        if (dist > maxDist || dist < 40) continue;
+        const los = await page.evaluate(
+          ([ax, ay, bx, by]) => window.__test.los(ax, ay, bx, by),
+          [cand.x, cand.y, target.x, target.y],
+        );
+        if (los) return cand;
+      }
+    }
+    throw new Error('no in-range LOS spot');
+  };
+
+  // 21-23: blind — range circle, the seeker's capture-only vision circle, and
+  // the priority rule (eagle-eye cast while blinded must NOT widen vision).
+  await setCombat(hider, 'blind');
+  let sp2 = await seekerPos();
+  let hp2 = await spotInRange(hider, sp2, 150);
+  await teleport(hider, hp2.x, hp2.y, 300);
+  await shot(hider, '21-hider-blind-range.png');
+  await hider.evaluate(() => window.__test.attackSkill());
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.me.blindUntil > s.serverNow;
+    },
+    'seeker blinded',
+  );
+  await shot(seeker, '22-seeker-blinded.png');
+  await seeker.evaluate(() => window.__test.skill()); // eagle-eye DURING blind
+  await sleep(600);
+  const both = await seeker.evaluate(() => {
+    const s = window.__test.state();
+    return { blind: s.me.blindUntil > s.serverNow, eagle: s.me.skillUntil > s.serverNow };
+  });
+  if (!both.blind || !both.eagle) throw new Error('blind-over-eagle needs both effects active');
+  await shot(seeker, '23-seeker-blind-over-eagle.png');
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.serverNow >= s.me.blindUntil + 500;
+    },
+    'blind recovered',
+  );
+
+  // 24: haste — 3s speed window, button shows the active state.
+  await setCombat(hider, 'haste');
+  await hider.evaluate(() => window.__test.attackSkill());
+  await waitUntil(
+    hider,
+    () => {
+      const s = window.__test.state();
+      return s.me.attackUntil > s.serverNow;
+    },
+    'haste active',
+  );
+  await shot(hider, '24-hider-haste.png');
+
+  // 25-26: slow — range circle, then the seeker's slowed indicator.
+  await setCombat(hider, 'slow');
+  sp2 = await seekerPos();
+  hp2 = await spotInRange(hider, sp2, 150);
+  await teleport(hider, hp2.x, hp2.y, 300);
+  await shot(hider, '25-hider-slow-range.png');
+  await hider.evaluate(() => window.__test.attackSkill());
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.me.slowUntil > s.serverNow;
+    },
+    'seeker slowed',
+  );
+  await shot(seeker, '26-seeker-slowed.png');
+
+  // 27-28: blink — gold landing dot, then the teleport itself. The landing
+  // must match the preview (same pure function on client and server).
+  await setCombat(hider, 'blink');
+  const blinkSpot = await snap(hider, hp2.x + 80, hp2.y);
+  await teleport(hider, blinkSpot.x, blinkSpot.y, 300);
+  await waitUntil(hider, () => !!window.__test.state().flashTarget, 'blink landing preview');
+  await shot(hider, '27-hider-blink-dot.png');
+  const beforeBlink = await hider.evaluate(() => window.__test.state());
+  await hider.evaluate(() => window.__test.attackSkill());
+  const bx = beforeBlink.me.x;
+  const by = beforeBlink.me.y;
+  const blinkStart = Date.now();
+  let blinked = false;
+  while (Date.now() - blinkStart < 10000) {
+    const s = await hider.evaluate(() => window.__test.state());
+    if (Math.hypot(s.me.x - bx, s.me.y - by) > 20) {
+      const previewErr = Math.hypot(s.me.x - beforeBlink.flashTarget.x, s.me.y - beforeBlink.flashTarget.y);
+      if (previewErr > 10) throw new Error(`blink landing diverged from the gold dot by ${previewErr}px`);
+      blinked = true;
+      break;
+    }
+    await sleep(100);
+  }
+  if (!blinked) throw new Error('blink did not teleport');
+  await shot(hider, '28-hider-blink-after.png');
+
+  // 29-31: bond — dark without a teammate in range, lit with one, then the
+  // teleport beside the teammate.
+  await setCombat(hider, 'bond');
+  const farDist = await hider.evaluate(() => {
+    const s = window.__test.state();
+    const mate = s.players.find((p) => p.role === 'hider' && p.id !== s.playerId);
+    return Math.hypot(mate.x - s.me.x, mate.y - s.me.y);
+  });
+  if (farDist <= 210) throw new Error('bond fixture: teammate must start out of range');
+  const bondDisabled = await hider.evaluate(
+    () => document.getElementById('attackSkillBtn').disabled,
+  );
+  if (!bondDisabled) throw new Error('bond button must be disabled without a teammate in range');
+  await shot(hider, '29-hider-bond-dark.png');
+  const hiderNow = await hider.evaluate(() => {
+    const s = window.__test.state();
+    return { x: s.me.x, y: s.me.y };
+  });
+  let mateSpot = null;
+  for (const d of [180, 150, 120]) {
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const cand = await snap(teammate, hiderNow.x + Math.cos(ang) * d, hiderNow.y + Math.sin(ang) * d);
+      if (Math.hypot(cand.x - hiderNow.x, cand.y - hiderNow.y) <= 210) {
+        mateSpot = cand;
+        break;
+      }
+    }
+    if (mateSpot) break;
+  }
+  if (!mateSpot) throw new Error('no teammate spot inside bond range');
+  await teleport(teammate, mateSpot.x, mateSpot.y, 300);
+  await waitUntil(hider, () => !!window.__test.state().bondTargetId, 'bond lit with teammate');
+  await shot(hider, '30-hider-bond-ready.png');
+  await hider.evaluate(() => window.__test.attackSkill());
+  const bondStart = Date.now();
+  let bonded = false;
+  while (Date.now() - bondStart < 10000) {
+    const ok = await hider.evaluate(() => {
+      const s = window.__test.state();
+      const mate = s.players.find((p) => p.role === 'hider' && p.id !== s.playerId);
+      return Math.hypot(s.me.x - mate.x, s.me.y - mate.y) <= 30;
+    });
+    if (ok) {
+      bonded = true;
+      break;
+    }
+    await sleep(100);
+  }
+  if (!bonded) throw new Error('bond did not teleport beside the teammate');
+  await shot(hider, '31-hider-bond-after.png');
+  await teammate.close();
+
   // 18-19: create-room flow — the join card offers 创建房间 next to 加入房间;
   // clicking it generates a fresh code and seats the creator as host.
   const creator = await context.newPage();
@@ -388,7 +603,7 @@ async function main() {
   await shot(creator, '19-created-room.png');
 
   // 20: player-facing help page — the header opens it, Esc closes it, and it
-  // documents both skills. A taller viewport captures the whole card in one
+  // documents every skill. A taller viewport captures the whole card in one
   // shot; the gameplay shots keep the shared 1280x800 baseline.
   const githubHref = await creator.evaluate(() => document.getElementById('githubLink').href);
   if (githubHref !== 'https://github.com/FactrueSolin/2Dduomaomao') {
@@ -403,10 +618,12 @@ async function main() {
   const helpText = await creator.evaluate(
     () => document.getElementById('helpContent').textContent,
   );
-  if (!helpText.includes('无痕') || !helpText.includes('鹰眼')) {
-    throw new Error('help page must document both skills');
+  for (const word of ['无痕', '众神之父赐我视野', '致盲', '加速', '减速', '闪现', '命运共同体', '未命中']) {
+    if (!helpText.includes(word)) {
+      throw new Error(`help page must document ${word}`);
+    }
   }
-  await creator.setViewportSize({ width: 1280, height: 1100 });
+  await creator.setViewportSize({ width: 1280, height: 2000 });
   await sleep(200);
   await shot(creator, '20-help.png');
   await creator.setViewportSize({ width: 1280, height: 800 });

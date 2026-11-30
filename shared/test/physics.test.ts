@@ -34,5 +34,16 @@ describe('physics movement', () => {
     expect(v.x).toBeGreaterThan(0); // old direction still carries
     expect(v.y).toBeGreaterThan(0);
   });
+
+  it('scales top speed and acceleration by speedMult (haste / slow)', () => {
+    const doubled = stepVelocity({ x: 0, y: 0 }, 1, 0, RULES.accelTimeSec, 'hider', 2);
+    expect(doubled.x).toBeCloseTo(RULES.hiderSpeed * 2, 3);
+    const slowedMult = (RULES.hiderSpeed * 0.9) / RULES.seekerSpeed;
+    const slowed = stepVelocity({ x: 0, y: 0 }, 1, 0, 1, 'seeker', slowedMult);
+    expect(Math.hypot(slowed.x, slowed.y)).toBeCloseTo(RULES.hiderSpeed * 0.9, 3);
+    // Existing velocity above the new cap is clamped on the next input frame.
+    const clamped = stepVelocity({ x: RULES.hiderSpeed * 2, y: 0 }, 1, 0, 0.05, 'hider', 1);
+    expect(Math.hypot(clamped.x, clamped.y)).toBeLessThanOrEqual(RULES.hiderSpeed + 1e-6);
+  });
 });
 

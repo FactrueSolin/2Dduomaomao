@@ -8,9 +8,10 @@ export interface Velocity {
 /**
  * Physics-style movement: velocity accelerates toward the input direction
  * (reaching top speed in RULES.accelTimeSec), is clamped to the role's top
- * speed, and decays exponentially with friction when there is no input.
- * Pure function so the feel is unit-testable; the client integrates it and
- * resolves wall collisions separately.
+ * speed (times speedMult for haste/slow effects), and decays exponentially
+ * with friction when there is no input. Pure function so the feel is
+ * unit-testable; the client integrates it and resolves wall collisions
+ * separately.
  */
 export function stepVelocity(
   vel: Velocity,
@@ -18,8 +19,9 @@ export function stepVelocity(
   inputY: number,
   dt: number,
   role: Role,
+  speedMult = 1,
 ): Velocity {
-  const max = speedForRole(role);
+  const max = speedForRole(role) * speedMult;
   const accel = max / RULES.accelTimeSec;
   let { x, y } = vel;
   const len = Math.hypot(inputX, inputY);

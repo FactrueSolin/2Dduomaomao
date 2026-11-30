@@ -10,6 +10,10 @@ export interface TrailPoint {
   gap?: boolean;
 }
 
+/** A position jump larger than this is a teleport (blink/bond): the trail must
+ * start a new segment instead of drawing a bridge line across the map. */
+export const TELEPORT_GAP_PX = 100;
+
 /**
  * Fixed-length movement trail: keeps only the most recent
  * RULES.trailDurationMs of points. While the owner's no-trail skill is
@@ -30,7 +34,8 @@ export class TrailBuffer {
       const last = this.points[this.points.length - 1];
       // Skip duplicate samples so standing still does not pile up points.
       if (!last || Math.hypot(x - last.x, y - last.y) > 1) {
-        this.points.push({ x, y, t: now, gap: this.pendingGap || undefined });
+        const jump = last ? Math.hypot(x - last.x, y - last.y) > TELEPORT_GAP_PX : false;
+        this.points.push({ x, y, t: now, gap: this.pendingGap || jump || undefined });
         this.pendingGap = false;
       }
     }

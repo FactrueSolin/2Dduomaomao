@@ -1,4 +1,5 @@
 export * from './rules';
+export * from './skills';
 export * from './input';
 export * from './map';
 export * from './geometry';

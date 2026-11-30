@@ -7,9 +7,10 @@ import type { Role } from './rules';
  * reserved semantic ability slots, so future skills slot in by category without
  * rethinking the key layout or scattering hardcoded key codes:
  *
- *   I = attack-type  (攻击类)   — seeker capture today
- *   O = escape-type  (逃跑类)   — the active skill slot, shared by both roles
- *                                 (hider no-trail / seeker eagle-eye)
+ *   I = attack-type  (攻击类)   — seeker capture / hider offensive skill
+ *                                 (one of five, randomly drawn each round)
+ *   O = escape-type  (逃跑类)   — hider 无痕 (always available) /
+ *                                 seeker 众神之父赐我视野
  *   P = special      (特殊预留) — reserved, intentionally unbound for now
  *
  * `ROLE_ABILITIES` is the single source of truth for which ability each role
@@ -18,7 +19,7 @@ import type { Role } from './rules';
 export type FunctionSlot = 'attack' | 'escape' | 'special';
 
 /** Abilities a slot can fire. */
-export type AbilityAction = 'capture' | 'skill';
+export type AbilityAction = 'capture' | 'escapeSkill' | 'attackSkill';
 
 export interface FunctionKey {
   /** KeyboardEvent.code */
@@ -36,8 +37,8 @@ export const FUNCTION_KEYS: Record<FunctionSlot, FunctionKey> = {
 };
 
 export const ROLE_ABILITIES: Record<Role, Record<FunctionSlot, AbilityAction | null>> = {
-  seeker: { attack: 'capture', escape: 'skill', special: null },
-  hider: { attack: null, escape: 'skill', special: null },
+  seeker: { attack: 'capture', escape: 'escapeSkill', special: null },
+  hider: { attack: 'attackSkill', escape: 'escapeSkill', special: null },
 };
 
 const CODE_TO_SLOT: Record<string, FunctionSlot> = Object.fromEntries(

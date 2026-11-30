@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  blinkLanding,
+  bondLanding,
   canCapture,
   circleHitsWall,
   hasLineOfSight,
   moveWithCollision,
   raycastWall,
 } from '../src/geometry';
-import { COLS, ROWS, TILE, isWallTile } from '../src/map';
+import { COLS, ROWS, TILE, WORLD_H, WORLD_W, isWallTile } from '../src/map';
 import { RULES } from '../src/rules';
 
 const center = (c: number, r: number) => ({ x: (c + 0.5) * TILE, y: (r + 0.5) * TILE });
@@ -131,5 +133,99 @@ describe('capture predicate', () => {
     const f = leftWallFixture();
     const a = center(f.c, f.r);
     expect(canCapture(a, { x: f.c * TILE - 5, y: a.y })).toBe(false);
+  });
+});
+
+describe('blink landing (闪现)', () => {
+  const dist = RULES.captureDistance * RULES.hiderSkillRangeMult;
+
+  it('lands exactly dist ahead on open floor', () => {
+    // Scan a floor run long enough to hold the full blink distance.
+    for (let r = 1; r < ROWS - 1; r++) {
+      for (let c = 1; c < COLS - 10; c++) {
+        let open = true;
+        for (let k = 0; k <= 9; k++) if (isWallTile(c + k, r)) open = false;
+        if (!open) continue;
+        const p = center(c, r);
+        const land = blinkLanding(p.x, p.y, 0, dist);
+        expect(land.x).toBeCloseTo(p.x + dist, 1);
+        expect(land.y).toBeCloseTo(p.y, 1);
+        return;
+      }
+    }
+    throw new Error('no open-floor run fixture');
+  });
+
+  it('passes THROUGH a wall when the nominal endpoint sits in it', () => {
+    // Floor | wall(s) | floor: aim so the endpoint lands inside the wall band.
+    for (let r = 1; r < ROWS - 1; r++) {
+      for (let c = 2; c < COLS - 12; c++) {
+        if (isWallTile(c, r) || !isWallTile(c + 1, r)) continue;
+        let wallEnd = c + 1;
+        while (wallEnd < COLS - 1 && isWallTile(wallEnd + 1, r)) wallEnd++;
+        if (isWallTile(wallEnd + 1, r) || wallEnd + 2 >= COLS) continue;
+        // Wall band 1..2 tiles thick, floor on both sides.
+        if (wallEnd - c > 2) continue;
+        const p = center(c, r);
+        const d = (wallEnd - c + 0.5) * TILE; // endpoint inside the wall band
+        if (d > dist) continue;
+        const land = blinkLanding(p.x, p.y, 0, d);
+        expect(land.x).toBeGreaterThan((wallEnd + 1) * TILE); // beyond the wall
+        expect(circleHitsWall(land.x, land.y, RULES.playerRadius)).toBe(false);
+        return;
+      }
+    }
+    throw new Error('no thin-wall fixture');
+  });
+
+  it('never leaves the map: at the boundary it stops at the last free spot', () => {
+    // Aim outward from every edge-adjacent floor tile; the landing must stay
+    // inside the world rect and out of walls.
+    const r = RULES.playerRadius;
+    let checked = 0;
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS; col++) {
+        if (isWallTile(col, row)) continue;
+        const edge =
+          col <= 3 || col >= COLS - 4 || row <= 3 || row >= ROWS - 4;
+        if (!edge) continue;
+        const p = center(col, row);
+        for (const dir of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+          const land = blinkLanding(p.x, p.y, dir, dist);
+          expect(land.x).toBeGreaterThanOrEqual(r);
+          expect(land.x).toBeLessThanOrEqual(WORLD_W - r);
+          expect(land.y).toBeGreaterThanOrEqual(r);
+          expect(land.y).toBeLessThanOrEqual(WORLD_H - r);
+          expect(circleHitsWall(land.x, land.y, r)).toBe(false);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
+
+describe('bond landing (命运共同体)', () => {
+  it('lands beside the teammate, offset toward the caster', () => {
+    const f = adjacentFloorFixture();
+    const target = center(f.c, f.r);
+    const from = { x: target.x + 100, y: target.y };
+    const land = bondLanding(target, from);
+    const d = Math.hypot(land.x - target.x, land.y - target.y);
+    expect(d).toBeGreaterThan(0);
+    expect(d).toBeLessThanOrEqual(RULES.playerRadius * 2 + 3);
+    expect(circleHitsWall(land.x, land.y, RULES.playerRadius)).toBe(false);
+  });
+
+  it('falls back to the teammate position when the offset spot is blocked', () => {
+    const f = leftWallFixture();
+    const target = center(f.c, f.r);
+    // Caster stands inside the wall to the left: the toward-caster offset is blocked.
+    const from = { x: target.x - 100, y: target.y };
+    const land = bondLanding(target, from);
+    expect(circleHitsWall(land.x, land.y, RULES.playerRadius)).toBe(false);
+    expect(Math.hypot(land.x - target.x, land.y - target.y)).toBeLessThanOrEqual(
+      RULES.playerRadius * 2 + 3,
+    );
   });
 });
