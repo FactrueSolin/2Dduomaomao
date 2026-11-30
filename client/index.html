@@ -3,7 +3,62 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>2D 躲猫猫</title>
+    <title>2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏</title>
+    <meta
+      name="description"
+      content="2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。"
+    />
+    <meta
+      name="keywords"
+      content="躲猫猫,2D躲猫猫,网页游戏,多人联机游戏,免费在线游戏,非对称对抗,浏览器游戏,Hide and Seek"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- __SITE_URL__ 由 vite.config.ts 的 SEO 插件注入（SITE_URL 环境变量）；未设置时回退为根相对路径 -->
+    <link rel="canonical" href="__SITE_URL__/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="2D 躲猫猫" />
+    <meta property="og:title" content="2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏" />
+    <meta
+      property="og:description"
+      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
+    />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:image" content="__SITE_URL__/og-image.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="800" />
+    <meta property="og:image:alt" content="2D 躲猫猫对局画面：逃跑者薄雾视角与技能按钮" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏" />
+    <meta
+      name="twitter:description"
+      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
+    />
+    <meta name="twitter:image" content="__SITE_URL__/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "2D 躲猫猫",
+        "alternateName": "Hide & Seek 2D",
+        "url": "__SITE_URL__/",
+        "image": "__SITE_URL__/og-image.png",
+        "description": "2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。",
+        "inLanguage": "zh-CN",
+        "genre": ["躲猫猫", "非对称多人", "休闲竞技"],
+        "playMode": "MultiPlayer",
+        "gamePlatform": ["Web 浏览器", "PC", "手机"],
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Any",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+        "author": {
+          "@type": "Person",
+          "name": "FactrueSolin",
+          "url": "https://github.com/FactrueSolin"
+        }
+      }
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" sizes="32x32" type="image/png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,6 +70,17 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="bg-white text-black antialiased font-sans">
+    <noscript>
+      <div
+        class="absolute inset-x-0 bottom-0 z-50 bg-white border-t border-gray-200 p-4 text-center text-sm text-gray-600 leading-relaxed"
+      >
+        <p class="font-bold text-black">2D 躲猫猫 — 免费在线多人联机躲猫猫网页游戏</p>
+        <p>
+          追击者透过战争迷雾追捕，逃跑者用无痕与随机进攻技能求生；创建房间邀请好友，浏览器即开即玩。本游戏需要启用
+          JavaScript 才能运行。
+        </p>
+      </div>
+    </noscript>
     <header
       id="appHeader"
       class="absolute inset-x-0 top-0 z-40 h-12 flex items-center gap-2.5 px-4 bg-white/90 backdrop-blur-sm border-b border-gray-200"

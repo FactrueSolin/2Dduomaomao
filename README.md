@@ -66,6 +66,18 @@ pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localho
 - 规则常量集中在 `shared/src/rules.ts`；地图为瓦片矩形定义（`shared/src/map.ts`），三端共用。
 - **断线处理决策记录**（review 标注的架构决策）：服务器是瘦中继，但席位/角色/回合全局一致，因此掉线不能立即移除（否则瞬时网络抖动直接改变胜负）。选择“宽限期保留席位 + 客户端自动 resume”：`join.resumeId` 重挂同一 player，socket id 与 player id 解耦（`Room.sockets` 映射）；宽限期内位置冻结、不计新痕迹；房间在所有席位清空后才销毁（`room.{code}.empty` 总线事件）。放弃的替代方案：掉线即移除（旧实现，抖动即判负）、服务器托管掉线角色 AI（超出瘦服务器定位）。
 
+## SEO
+
+- `client/index.html` head 内置：title / description / keywords、Open Graph + Twitter Card（分享图 `client/public/og-image.png`，取自 `screenshots/02-hider-view.png`）、JSON-LD（`VideoGame`：免费、多人联机、网页平台）、`canonical`（把 `?room=…` 邀请链接的重复 URL 归一到首页）、`noscript` 玩法简介。
+- `client/public/robots.txt` 放行所有爬虫。站点绝对地址的唯一来源是 **`SITE_URL` 环境变量**（`client/vite.config.ts` 的 SEO 插件注入）：
+
+  ```bash
+  SITE_URL=https://你的域名 pnpm --filter @hideseek/client build
+  ```
+
+  设置后 canonical / OG / JSON-LD 用绝对地址，构建额外生成 `sitemap.xml` 并给 robots.txt 追加 `Sitemap:` 行；未设置时回退为根相对路径、不生成 sitemap（本地开发）。
+- 上线后把 sitemap 提交到 Google Search Console / 百度搜索资源平台。玩法文案变更时同步 meta description 与 JSON-LD（同游戏说明页）；截图更新后重新复制 og-image.png。
+
 ## 检查
 
 ```bash
