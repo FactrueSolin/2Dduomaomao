@@ -9,9 +9,16 @@ import type { PlayerState } from './protocol';
  * same defs, so tuning in RULES flows everywhere without hand-synced numbers.
  *
  * Key layout (see input.ts): every hider ALWAYS has 无痕 on the escape slot
- * (O); the five combat skills are offensive draws — each hider randomly gets
- * ONE per round on the attack slot (I), and their in-game display name becomes
+ * (O); combat skills are offensive draws — each hider randomly gets ONE per
+ * round on the attack slot (I), and their in-game display name becomes
  * 玩家名·技能名. The seeker's I is capture and O is 众神之父赐我视野.
+ *
+ * Extension: adding a future combat skill means adding one entry to
+ * COMBAT_SKILLS (plus its CombatSkill union member). Buttons, range circles,
+ * help text, the countdown card and the per-round deal all derive from the
+ * catalog, and the deal draws a unique subset — a pool larger than maxHiders
+ * simply leaves some skills out of any given round. The P key slot stays
+ * reserved for future special abilities (see input.ts).
  */
 export type CombatSkill = 'blind' | 'haste' | 'slow' | 'blink' | 'bond';
 export type SkillKind = 'seeker' | 'notrail' | CombatSkill;
@@ -69,7 +76,8 @@ export const NOTRAIL_SKILL: SkillDef = {
   summary: `${sec(RULES.hiderSkillDurationMs)} 内不留新痕迹，旧痕迹自然淡出；技能前后的痕迹段断开`,
 };
 
-/** The five offensive skills randomly drawn onto the hider's attack slot (I). */
+/** Offensive skills randomly drawn onto the hider's attack slot (I). The pool
+ * may grow beyond maxHiders; each round deals a unique subset (see below). */
 export const COMBAT_SKILLS: Record<CombatSkill, SkillDef> = {
   blind: {
     kind: 'blind',
@@ -105,7 +113,7 @@ export const COMBAT_SKILLS: Record<CombatSkill, SkillDef> = {
     needsLos: true,
     canMiss: true,
     needsTeammate: false,
-    summary: `命中后追击者移速降到逃跑者的 ${Math.round(RULES.slowedSeekerSpeedRatio * 100)}%，持续 ${sec(RULES.hiderCombatDurationMs)}；超出范围或隔墙会未命中`,
+    summary: `命中后追击者移速大幅降低，持续 ${sec(RULES.hiderCombatDurationMs)}；超出范围或隔墙会未命中`,
   },
   blink: {
     kind: 'blink',
@@ -143,8 +151,11 @@ export function randomCombatSkill(): CombatSkill {
 /**
  * Deal combat skills for one round: unique per hider (no duplicates within a
  * round). Preferences (debug choreography) are honored when still available;
- * everyone else draws from a shuffled deck. maxHiders (5) equals the pool
- * size, so a full room still gets a perfect matching.
+ * everyone else draws from a shuffled deck. The pool is NOT assumed to equal
+ * the room size: with more skills than hiders, each round deals a unique
+ * subset and the rest sit out — that is the reserved room for future skills.
+ * Invariant (unit-tested): pool size >= RULES.maxHiders, so a full room can
+ * always be dealt without duplicates.
  */
 export function dealCombatSkills(preferred: readonly (CombatSkill | null)[]): CombatSkill[] {
   const deck = [...COMBAT_SKILL_KINDS];

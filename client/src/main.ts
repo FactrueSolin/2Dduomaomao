@@ -165,7 +165,7 @@ net.onEvent = (event: GameEvent) => {
           if (mine) {
             toast(event.hit ? '减速命中！追击者移速下降 3s' : '减速未命中（超出范围或隔墙）');
           } else if (iAmSeeker && event.hit) {
-            toast('你被减速了！移速降到逃跑者的 90%，持续 3s');
+            toast('你被减速了！移速降低，持续 3s');
           } else {
             toast(`${who}发动了减速`);
           }

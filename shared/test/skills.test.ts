@@ -54,6 +54,18 @@ describe('skill catalog', () => {
     expect(new Set(pref).size).toBe(3);
   });
 
+  it('reserves room for future skills: pool >= maxHiders, deals a unique subset', () => {
+    // The deal must not assume pool == room size: when the catalog grows,
+    // each round simply leaves some skills out.
+    expect(COMBAT_SKILL_KINDS.length).toBeGreaterThanOrEqual(RULES.maxHiders);
+    for (let i = 0; i < 30; i++) {
+      const dealt = dealCombatSkills([null, null]); // fewer hiders than skills
+      expect(dealt).toHaveLength(2);
+      expect(new Set(dealt).size).toBe(2);
+      for (const k of dealt) expect(COMBAT_SKILL_KINDS).toContain(k);
+    }
+  });
+
   it('derives ranges from captureDistance (5x combat, 7x bond)', () => {
     expect(COMBAT_SKILLS.blind.rangePx).toBe(RULES.captureDistance * 5);
     expect(COMBAT_SKILLS.slow.rangePx).toBe(RULES.captureDistance * 5);
