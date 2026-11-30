@@ -68,6 +68,8 @@ pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localho
 
 ## SEO
 
+> **待办（之后提醒 FactrueSolin）**：生产域名尚未提供——部署构建必须传 `SITE_URL`，或把域名告知 agent 写入构建默认值；未设置时只有根相对 canonical/OG、没有 sitemap。域名落地后把 sitemap 提交到 Google Search Console / 百度搜索资源平台。
+
 - `client/index.html` head 内置：title / description / keywords、Open Graph + Twitter Card（分享图 `client/public/og-image.png`，取自 `screenshots/02-hider-view.png`）、JSON-LD（`VideoGame`：免费、多人联机、网页平台）、`canonical`（把 `?room=…` 邀请链接的重复 URL 归一到首页）、`noscript` 玩法简介。
 - `client/public/robots.txt` 放行所有爬虫。站点绝对地址的唯一来源是 **`SITE_URL` 环境变量**（`client/vite.config.ts` 的 SEO 插件注入）：
 
@@ -76,7 +78,7 @@ pnpm dev            # 服务器 http://localhost:8080 + 客户端 http://localho
   ```
 
   设置后 canonical / OG / JSON-LD 用绝对地址，构建额外生成 `sitemap.xml` 并给 robots.txt 追加 `Sitemap:` 行；未设置时回退为根相对路径、不生成 sitemap（本地开发）。
-- 上线后把 sitemap 提交到 Google Search Console / 百度搜索资源平台。玩法文案变更时同步 meta description 与 JSON-LD（同游戏说明页）；截图更新后重新复制 og-image.png。
+- 玩法文案变更时同步 meta description 与 JSON-LD（同游戏说明页）；截图更新后重新复制 og-image.png。
 
 ## 检查
 

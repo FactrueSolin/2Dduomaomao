@@ -6,6 +6,8 @@ import path from 'node:path';
 
 // SEO 站点绝对地址的唯一来源：构建时传 SITE_URL=https://你的域名。
 // 未设置时 index.html 的 canonical/OG/JSON-LD 回退为根相对路径，且不生成 sitemap.xml。
+// TODO(待办，提醒 FactrueSolin)：生产域名尚未提供。部署构建必须传 SITE_URL，
+// 或拿到域名后把默认值写在这里（process.env.SITE_URL ?? 'https://…'），之后构建零配置。
 const siteUrl = (process.env.SITE_URL ?? '').trim().replace(/\/+$/, '');
 
 // 把 index.html 里的 __SITE_URL__ 占位符替换为站点前缀（dev 与 build 都生效）。
