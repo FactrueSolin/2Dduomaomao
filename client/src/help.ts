@@ -121,7 +121,6 @@ export function renderHelp(el: HTMLElement): void {
     <section>
       <h3 class="text-base font-semibold mb-1.5">回合流程</h3>
       <ul class="text-sm text-gray-600 leading-relaxed flex flex-col gap-1.5 list-disc pl-5">
-        <li>出生点每局随机重新抽取：追击者与逃跑者都出现在地图上的随机位置，每名逃跑者的出生点与追击者距离大于 ${RULES.minSpawnDistancePx}px（10× 捕捉范围），逃跑者之间不限距离。</li>
         <li>开局有 ${sec(RULES.startCountdownMs)} 大字倒计时，倒计时期间锁定移动；倒计时下方会介绍你本局的技能（常驻无痕 + 随机进攻技能）及其作用。</li>
         <li>每回合 ${sec(RULES.roundDurationMs)}：抓完所有逃跑者则追击者胜；时间到仍有逃跑者存活则逃跑者胜。</li>
         <li>开局与「再来一局」仅房主可点，其他成员等待房主开始；「返回大厅」任何成员都可点。</li>
