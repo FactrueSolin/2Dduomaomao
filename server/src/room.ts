@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   RULES,
   SPAWNS,
@@ -26,6 +27,9 @@ export type RoomInput = { clientId: string; msg: ClientMessage | { type: 'discon
 export type RoomOutput = { to?: string; msg: ServerMessage; close?: boolean };
 
 interface Player extends PlayerState {
+  /** Secret resume credential, stable for the seat's lifetime. Sent only in
+   * welcome to the owning socket; never broadcast in snapshots. */
+  resumeToken: string;
   preferRole?: 'seeker' | 'hider';
   /** DEBUG_ROLES only: requested combat skill for deterministic screenshots. */
   preferCombat?: CombatSkill;
@@ -64,9 +68,16 @@ export class Room {
     opts: { debugRoles?: boolean } = {},
   ) {
     this.debugRoles = opts.debugRoles ?? false;
-    this.unsubscribe = bus.subscribe<RoomInput>(`room.${code}.in`, (input) =>
-      this.handle(input),
-    );
+    this.unsubscribe = bus.subscribe<RoomInput>(`room.${code}.in`, (input) => {
+      // Defense in depth: the gateway validates messages, but an unexpected
+      // handler error must never escape back into the ws callback (which would
+      // crash the whole process). Log and swallow instead.
+      try {
+        this.handle(input);
+      } catch (err) {
+        console.error(`[room ${this.code}] message handler error:`, err);
+      }
+    });
     this.timer = setInterval(() => this.tick(), 1000 / RULES.broadcastHz);
   }
 
@@ -117,7 +128,14 @@ export class Room {
   private handle({ clientId, msg }: RoomInput): void {
     switch (msg.type) {
       case 'join':
-        return this.join(clientId, msg.name, msg.preferRole, msg.resumeId, msg.preferCombat);
+        return this.join(
+          clientId,
+          msg.name,
+          msg.preferRole,
+          msg.resumeId,
+          msg.resumeToken,
+          msg.preferCombat,
+        );
       case 'disconnect':
         return this.disconnect(clientId);
       case 'debug_end':
@@ -159,18 +177,34 @@ export class Room {
     rawName: string,
     preferRole?: 'seeker' | 'hider',
     resumeId?: string,
+    resumeToken?: string,
     preferCombat?: CombatSkill,
   ): void {
     // Reconnect resume: reattach a dropped player inside the grace window,
     // keeping id/role/position. Allowed mid-round (unlike a fresh join).
+    // The public resumeId alone is NOT enough — the secret resumeToken issued
+    // in welcome must match, otherwise anyone could hijack a dropped seat
+    // (including the host's). Every rejection is fatal: retrying cannot help.
     if (resumeId) {
       const existing = this.players.get(resumeId);
       if (existing && !existing.connected) {
+        if (resumeToken !== existing.resumeToken) {
+          return this.publish(
+            { type: 'error', message: '重连凭证无效，请重新加入', fatal: true, code: 'bad-token' },
+            clientId,
+          );
+        }
         this.sockets.set(clientId, resumeId);
         existing.connected = true;
         existing.disconnectedAt = 0;
         this.publish(
-          { type: 'welcome', playerId: resumeId, room: this.code, snapshot: this.snapshot() },
+          {
+            type: 'welcome',
+            playerId: resumeId,
+            room: this.code,
+            resumeToken: existing.resumeToken,
+            snapshot: this.snapshot(),
+          },
           clientId,
         );
         this.event({ type: 'player_reconnected', playerId: resumeId });
@@ -178,11 +212,17 @@ export class Room {
       }
       if (existing) {
         return this.publish(
-          { type: 'error', message: '该玩家仍在线，无法重复重连', fatal: true },
+          { type: 'error', message: '该玩家仍在线，无法重复重连', fatal: true, code: 'seat-live' },
           clientId,
         );
       }
-      // Unknown or grace-expired id: fall through to a fresh join.
+      // Unknown id (grace expired or server restarted): the seat is gone for
+      // good. Do NOT fall through to a fresh join — the client asked to resume
+      // a specific seat and must be told it expired.
+      return this.publish(
+        { type: 'error', message: '席位已过期，请重新加入', fatal: true, code: 'seat-expired' },
+        clientId,
+      );
     }
     if (this.sockets.has(clientId)) return;
     if (this.round.phase === 'playing') {
@@ -192,8 +232,10 @@ export class Room {
       return this.publish({ type: 'error', message: '房间已满（最多 6 人）' }, clientId);
     }
     const name = (rawName || '').trim().slice(0, 16) || `玩家${this.players.size + 1}`;
+    const token = randomUUID();
     const player: Player = {
       id: clientId,
+      resumeToken: token,
       name,
       role: 'hider',
       x: SPAWNS.seeker.x,
@@ -216,7 +258,7 @@ export class Room {
     this.sockets.set(clientId, clientId);
     this.hostId ??= clientId;
     this.publish(
-      { type: 'welcome', playerId: clientId, room: this.code, snapshot: this.snapshot() },
+      { type: 'welcome', playerId: clientId, room: this.code, resumeToken: token, snapshot: this.snapshot() },
       clientId,
     );
     this.event({ type: 'player_joined', playerId: clientId, name });
@@ -369,6 +411,8 @@ export class Room {
     });
   }
 
+  /** Any member may return the room to the lobby — this is intentional design,
+   * unlike the host-only start/kick controls. Behavior is unchanged. */
   private toLobby(): void {
     if (this.round.phase === 'playing') return;
     this.round = {

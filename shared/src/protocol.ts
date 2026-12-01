@@ -56,7 +56,18 @@ export interface Snapshot {
 }
 
 export type ClientMessage =
-  | { type: 'join'; name: string; preferRole?: Role; resumeId?: string; preferCombat?: CombatSkill }
+  | {
+      type: 'join';
+      name: string;
+      preferRole?: Role;
+      resumeId?: string;
+      /** Secret issued in welcome; must match the seat's token to resume it.
+       * The client persists it per room in sessionStorage (per tab, survives
+       * reloads) so a page refresh keeps the same seat. Never broadcast in
+       * snapshots. */
+      resumeToken?: string;
+      preferCombat?: CombatSkill;
+    }
   | { type: 'move'; x: number; y: number; dir: number }
   | { type: 'start' }
   | { type: 'toLobby' }
@@ -98,11 +109,29 @@ export type GameEvent =
   | { type: 'player_reconnected'; playerId: string };
 
 export type ServerMessage =
-  | { type: 'welcome'; playerId: string; room: string; snapshot: Snapshot }
+  | {
+      type: 'welcome';
+      playerId: string;
+      room: string;
+      /** Secret resume credential for this seat (stable for its lifetime).
+       * Sent only to the owning socket; required, with resumeId, to resume. */
+      resumeToken: string;
+      snapshot: Snapshot;
+    }
   | Snapshot
   | { type: 'event'; event: GameEvent }
   /** Seat removed (kicked / left): the client returns to the join screen and
    * may rejoin; unlike a fatal error this is not a permanent block. */
   | { type: 'removed'; message: string }
-  /** fatal=true: resume rejected (seat still live); stop auto-reconnect. */
-  | { type: 'error'; message: string; fatal?: boolean };
+  /** fatal=true: the request can never succeed by retrying (resume rejected:
+   * seat still live / wrong token / seat expired; invalid room; server full).
+   * The client stops auto-reconnect and returns to the join screen. */
+  | {
+      type: 'error';
+      message: string;
+      fatal?: boolean;
+      /** Machine-readable reason on fatal errors. 'seat-live' means the
+       * server still sees the seat connected (disconnect race): keep the
+       * saved session; every other code invalidates it. */
+      code?: 'seat-live' | 'bad-token' | 'seat-expired' | 'invalid-room' | 'server-full';
+    };

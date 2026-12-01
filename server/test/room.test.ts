@@ -32,10 +32,14 @@ function setup(seed: Seed[] = [['a', 'A', 'seeker'], ['b', 'B', 'hider']]) {
     bus.publish<RoomInput>('room.test.in', { clientId, msg });
   const lastSnapshot = (): Snapshot | undefined =>
     [...out].reverse().find((m): m is Snapshot => m.type === 'snapshot');
+  const welcomeFor = (clientId: string) =>
+    outputs.find((o) => o.to === clientId && o.msg.type === 'welcome')?.msg as
+      | Extract<ServerMessage, { type: 'welcome' }>
+      | undefined;
   for (const [id, name, preferRole] of seed) {
     send(id, { type: 'join', name, preferRole });
   }
-  return { send, lastSnapshot, outputs };
+  return { send, lastSnapshot, outputs, welcomeFor };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -127,7 +131,7 @@ describe('round start countdown', () => {
 
 describe('reconnect grace window', () => {
   it('keeps a dropped player resumable and restores the same seat', () => {
-    const { send, lastSnapshot } = setup();
+    const { send, lastSnapshot, welcomeFor } = setup();
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
     vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
@@ -143,7 +147,7 @@ describe('reconnect grace window', () => {
     expect(dropped.x).toBe(pos.x);
 
     // New socket id, same player id: role/position survive the resume.
-    send('b2', { type: 'join', name: 'B', resumeId: 'b' });
+    send('b2', { type: 'join', name: 'B', resumeId: 'b', resumeToken: welcomeFor('b')!.resumeToken });
     vi.advanceTimersByTime(100);
     const resumed = lastSnapshot()!.players.find((p) => p.id === 'b')!;
     expect(resumed.connected).toBe(true);
@@ -207,10 +211,10 @@ describe('host & kick', () => {
   });
 
   it('keeps the host seat across a reconnect resume', () => {
-    const { send, lastSnapshot } = setup();
+    const { send, lastSnapshot, welcomeFor } = setup();
     send('a', { type: 'disconnect' });
     vi.advanceTimersByTime(100);
-    send('a2', { type: 'join', name: 'A', resumeId: 'a' });
+    send('a2', { type: 'join', name: 'A', resumeId: 'a', resumeToken: welcomeFor('a')!.resumeToken });
     vi.advanceTimersByTime(100);
     const snap = lastSnapshot()!;
     expect(snap.hostId).toBe('a');
@@ -561,5 +565,123 @@ describe('teleport skills', () => {
     const target = dInRange ? d : snap.players.find((p) => p.id === 'c')!;
     expect(Math.hypot(b.x - target.x, b.y - target.y)).toBeLessThanOrEqual(RULES.playerRadius * 2 + 3);
     expect(b.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
+  });
+});
+
+// --- resume authentication ----------------------------------------------------
+
+describe('resume authentication', () => {
+  it('issues a resumeToken in welcome (fresh and resume) and never in snapshots', () => {
+    const { send, lastSnapshot, outputs, welcomeFor } = setup();
+    const fresh = welcomeFor('b')!;
+    expect(typeof fresh.resumeToken).toBe('string');
+    expect(fresh.resumeToken.length).toBeGreaterThan(0);
+    vi.advanceTimersByTime(100);
+    expect(JSON.stringify(lastSnapshot())).not.toContain(fresh.resumeToken);
+
+    send('b', { type: 'disconnect' });
+    vi.advanceTimersByTime(100);
+    send('b2', { type: 'join', name: 'B', resumeId: 'b', resumeToken: fresh.resumeToken });
+    vi.advanceTimersByTime(100);
+    const resumed = welcomeFor('b2')!;
+    expect(resumed.playerId).toBe('b');
+    expect(resumed.resumeToken).toBe(fresh.resumeToken); // stable for the seat's lifetime
+    expect(JSON.stringify(lastSnapshot())).not.toContain(fresh.resumeToken);
+    // Welcomes are addressed only to the owning socket.
+    const welcomes = outputs.filter((o) => o.msg.type === 'welcome');
+    expect(welcomes.length).toBeGreaterThan(0);
+    expect(welcomes.every((o) => o.to === 'a' || o.to === 'b' || o.to === 'b2')).toBe(true);
+  });
+
+  it('rejects a wrong token with fatal bad-token and keeps the seat untaken', () => {
+    const { send, lastSnapshot, outputs, welcomeFor } = setup();
+    const token = welcomeFor('b')!.resumeToken;
+    send('b', { type: 'disconnect' });
+    vi.advanceTimersByTime(100);
+    send('attacker', { type: 'join', name: 'X', resumeId: 'b', resumeToken: 'wrong' });
+    vi.advanceTimersByTime(100);
+    const err = outputs.find((o) => o.to === 'attacker' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({
+      type: 'error',
+      fatal: true,
+      code: 'bad-token',
+      message: '重连凭证无效，请重新加入',
+    });
+    const snap = lastSnapshot()!;
+    expect(snap.players.find((p) => p.id === 'b')!.connected).toBe(false);
+    expect(snap.players.find((p) => p.id === 'attacker')).toBeUndefined();
+    // The real owner can still resume afterwards.
+    send('b2', { type: 'join', name: 'B', resumeId: 'b', resumeToken: token });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.connected).toBe(true);
+  });
+
+  it('rejects a missing token with fatal bad-token', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    send('b', { type: 'disconnect' });
+    vi.advanceTimersByTime(100);
+    send('attacker', { type: 'join', name: 'X', resumeId: 'b' });
+    vi.advanceTimersByTime(100);
+    const err = outputs.find((o) => o.to === 'attacker' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({ type: 'error', fatal: true, code: 'bad-token' });
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.connected).toBe(false);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'attacker')).toBeUndefined();
+  });
+
+  it('rejects resume of a still-online seat with fatal seat-live', () => {
+    const { send, outputs, welcomeFor } = setup();
+    const token = welcomeFor('b')!.resumeToken;
+    send('dup', { type: 'join', name: 'B', resumeId: 'b', resumeToken: token });
+    vi.advanceTimersByTime(100);
+    const err = outputs.find((o) => o.to === 'dup' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({
+      type: 'error',
+      fatal: true,
+      code: 'seat-live',
+      message: '该玩家仍在线，无法重复重连',
+    });
+  });
+
+  it('rejects an unknown resumeId with fatal seat-expired instead of a fresh join', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    send('ghost', { type: 'join', name: 'X', resumeId: 'no-such-seat', resumeToken: 't' });
+    vi.advanceTimersByTime(100);
+    const err = outputs.find((o) => o.to === 'ghost' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({
+      type: 'error',
+      fatal: true,
+      code: 'seat-expired',
+      message: '席位已过期，请重新加入',
+    });
+    expect(lastSnapshot()!.players).toHaveLength(2); // no new seat created
+    expect(lastSnapshot()!.players.find((p) => p.id === 'ghost')).toBeUndefined();
+  });
+
+  it('invalidates the token once the seat is removed (grace expired)', () => {
+    const { send, lastSnapshot, outputs, welcomeFor } = setup();
+    const token = welcomeFor('b')!.resumeToken;
+    send('b', { type: 'disconnect' });
+    vi.advanceTimersByTime(RULES.reconnectGraceMs + 100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b')).toBeUndefined();
+    send('b2', { type: 'join', name: 'B', resumeId: 'b', resumeToken: token });
+    vi.advanceTimersByTime(100);
+    const err = outputs.find((o) => o.to === 'b2' && o.msg.type === 'error');
+    expect(err?.msg).toMatchObject({ type: 'error', fatal: true, code: 'seat-expired' });
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b2')).toBeUndefined();
+  });
+});
+
+describe('handler defense in depth', () => {
+  it('swallows an unexpected handler error instead of crashing the process', () => {
+    const { send, lastSnapshot } = setup();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Bypass the gateway validator: a numeric name throws inside join.
+    send('boom', { type: 'join', name: 123 } as unknown as RoomInput['msg']);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    // The room keeps working afterwards.
+    send('c', { type: 'join', name: 'C', preferRole: 'hider' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'c')).toBeDefined();
   });
 });

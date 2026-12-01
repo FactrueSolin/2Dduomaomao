@@ -7,6 +7,7 @@
  * Run: pnpm screenshots   (requires: pnpm exec playwright install chromium)
  */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
@@ -21,28 +22,50 @@ function boot(name, args, opts = {}) {
     env: process.env,
     ...opts,
   });
+  child.label = name;
+  child.stderrTail = '';
   child.stdout.on('data', (d) => process.stdout.write(`[${name}] ${d}`));
-  child.stderr.on('data', (d) => process.stderr.write(`[${name}] ${d}`));
+  child.stderr.on('data', (d) => {
+    process.stderr.write(`[${name}] ${d}`);
+    // Keep the last few KB so readiness failures can quote why the child died.
+    child.stderrTail = (child.stderrTail + d.toString()).slice(-4000);
+  });
   children.push(child);
   return child;
 }
 
-async function waitForHttp(url, timeoutMs = 30000) {
+// Readiness must prove the port belongs to OUR child, not a stray `pnpm dev`
+// or another project: a dead child (EADDRINUSE, vite --strictPort) fails fast,
+// and the server's /health must echo this run's HEALTH_NONCE.
+async function waitForHttp(url, child, opts = {}) {
+  const { nonce, timeoutMs = 30000 } = opts;
+  const tail = () => (child.stderrTail ? `\nrecent stderr:\n${child.stderrTail}` : '');
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (child.exitCode !== null) {
+      throw new Error(
+        `${child.label} exited (code ${child.exitCode}) before ${url} was ready${tail()}`,
+      );
+    }
     try {
       const res = await fetch(url);
-      if (res.ok) return;
+      if (res.ok) {
+        if (nonce === undefined) return;
+        const body = await res.json();
+        if (body.nonce === nonce) return;
+      }
     } catch {}
     await sleep(300);
   }
-  throw new Error(`timeout waiting for ${url}`);
+  throw new Error(
+    `timeout waiting for ${url}${nonce !== undefined ? ' with matching health nonce' : ''}${tail()}`,
+  );
 }
 
-async function waitUntil(page, fn, what, timeoutMs = 15000) {
+async function waitUntil(page, fn, what, timeoutMs = 15000, arg) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (await page.evaluate(fn)) return;
+    if (await page.evaluate(fn, arg)) return;
     await sleep(100);
   }
   throw new Error(`timeout: ${what}`);
@@ -61,14 +84,15 @@ async function shot(page, file) {
 async function main() {
   await mkdir(OUT, { recursive: true });
 
-  boot('server', ['--import', 'tsx', 'server/src/main.ts'], {
-    env: { ...process.env, DEBUG_ROLES: '1', PORT: '8080' },
+  const nonce = randomUUID();
+  const serverChild = boot('server', ['--import', 'tsx', 'server/src/main.ts'], {
+    env: { ...process.env, DEBUG_ROLES: '1', PORT: '8080', HEALTH_NONCE: nonce },
   });
-  boot('client', ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
+  const clientChild = boot('client', ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
     cwd: 'client',
   });
-  await waitForHttp('http://localhost:8080/health');
-  await waitForHttp('http://localhost:5173/');
+  await waitForHttp('http://localhost:8080/health', serverChild, { nonce });
+  await waitForHttp('http://localhost:5173/', clientChild);
 
   // Full-map debug render straight from the server.
   const mapRes = await fetch('http://localhost:8080/debug/map.png');
@@ -381,13 +405,18 @@ async function main() {
     },
     'hider marked disconnected',
   );
+  // The pre-drop snapshot still says connected:true, so waiting on me.connected
+  // alone would pass instantly against stale state. Require a FRESH welcome
+  // (online + epoch bumped past the pre-drop epoch) before comparing snapshots.
   await waitUntil(
     hider,
-    () => {
+    (beforeEpoch) => {
       const s = window.__test.state();
-      return !!s.me && s.me.connected;
+      return s.online && s.epoch > beforeEpoch && !!s.me && s.me.connected;
     },
     'hider auto-resumed',
+    15000,
+    before.epoch,
   );
   const after = await hider.evaluate(() => window.__test.state());
   if (after.playerId !== before.playerId) throw new Error('reconnect changed player id');

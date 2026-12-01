@@ -6,4 +6,5 @@ export * from './geometry';
 export * from './physics';
 export * from './vision';
 export * from './protocol';
+export * from './roomCode';
 export * from './trails';

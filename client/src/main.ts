@@ -2,9 +2,11 @@ import {
   COMBAT_SKILLS,
   FUNCTION_KEYS,
   NOTRAIL_SKILL,
+  RULES,
   SEEKER_SKILL,
   displayName,
   hasLineOfSight,
+  isValidRoomCode,
   type CombatSkill,
   type GameEvent,
   type Role,
@@ -129,6 +131,52 @@ function saveName(name: string): void {
   }
 }
 
+/** Resume credentials bind a seat to THIS TAB: refreshing inside the server's
+ * grace window restores the same playerId/role/position (sessionStorage
+ * survives reloads). Each tab stays an independent player — two windows in the
+ * same room, and the screenshot bots sharing one browser context, must not
+ * resume each other's seats. Cleared when the seat is removed or fatally
+ * rejected — except 'seat-live' (server still sees the seat connected: keep
+ * the credentials so a manual rejoin can resume once it drops). */
+const sessionKey = (room: string): string => `hideseek.session.${room}`;
+function loadSession(room: string): { playerId: string; token: string } | null {
+  try {
+    const raw = sessionStorage.getItem(sessionKey(room));
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { playerId?: unknown; resumeToken?: unknown };
+    if (
+      typeof saved.playerId === 'string' &&
+      typeof saved.resumeToken === 'string' &&
+      saved.playerId &&
+      saved.resumeToken
+    ) {
+      return { playerId: saved.playerId, token: saved.resumeToken };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+function saveSession(room: string, playerId: string, resumeToken: string): void {
+  try {
+    sessionStorage.setItem(sessionKey(room), JSON.stringify({ playerId, resumeToken }));
+  } catch {
+    // storage unavailable (e.g. private mode): persistence is best-effort
+  }
+}
+function clearSession(room: string): void {
+  try {
+    sessionStorage.removeItem(sessionKey(room));
+  } catch {
+    // best-effort
+  }
+}
+
+/** Room of the current/most recent join attempt: the session key to clear on
+ * removed/fatal. net.room may still point at a previous room (a fatal fresh
+ * join must not wipe another room's recoverable session). */
+let joinRoom = '';
+
 net.onEvent = (event: GameEvent) => {
   switch (event.type) {
     case 'capture':
@@ -150,22 +198,32 @@ net.onEvent = (event: GameEvent) => {
           toast(`${who}发动无痕技能（${NOTRAIL_SKILL.durationMs / 1000} 秒）`);
           break;
         case 'haste':
-          toast(`${who}发动加速：${COMBAT_SKILLS.haste.durationMs / 1000}s 移速 +100%`);
+          toast(
+            `${who}发动加速：${COMBAT_SKILLS.haste.durationMs / 1000}s 移速 +${Math.round((RULES.hasteSpeedMult - 1) * 100)}%`,
+          );
           break;
         case 'blind':
           if (mine) {
-            toast(event.hit ? '致盲命中！追击者视野缩小到捕捉范围 3s' : '致盲未命中（超出范围或隔墙）');
+            toast(
+              event.hit
+                ? `致盲命中！追击者视野缩小到捕捉范围 ${COMBAT_SKILLS.blind.durationMs / 1000}s`
+                : '致盲未命中（超出范围或隔墙）',
+            );
           } else if (iAmSeeker && event.hit) {
-            toast('你被致盲了！视野缩小到捕捉范围 3s');
+            toast(`你被致盲了！视野缩小到捕捉范围 ${COMBAT_SKILLS.blind.durationMs / 1000}s`);
           } else {
             toast(`${who}发动了致盲`);
           }
           break;
         case 'slow':
           if (mine) {
-            toast(event.hit ? '减速命中！追击者移速下降 3s' : '减速未命中（超出范围或隔墙）');
+            toast(
+              event.hit
+                ? `减速命中！追击者移速下降 ${COMBAT_SKILLS.slow.durationMs / 1000}s`
+                : '减速未命中（超出范围或隔墙）',
+            );
           } else if (iAmSeeker && event.hit) {
-            toast('你被减速了！移速降低，持续 3s');
+            toast(`你被减速了！移速降低，持续 ${COMBAT_SKILLS.slow.durationMs / 1000}s`);
           } else {
             toast(`${who}发动了减速`);
           }
@@ -194,7 +252,7 @@ net.onEvent = (event: GameEvent) => {
       toast(`「${nameOf(event.playerId)}」被房主移出房间`);
       break;
     case 'player_disconnected':
-      toast(`「${nameOf(event.playerId)}」掉线，30 秒内可重连`);
+      toast(`「${nameOf(event.playerId)}」掉线，${RULES.reconnectGraceMs / 1000} 秒内可重连`);
       break;
     case 'player_reconnected':
       toast(`「${nameOf(event.playerId)}」已重连`);
@@ -202,19 +260,28 @@ net.onEvent = (event: GameEvent) => {
   }
 };
 
-net.onStatus = (status, message) => {
+net.onStatus = (status, message, code) => {
   if (status === 'open') {
+    // welcome arrived (fresh or resumed): the seat is live. Persist the resume
+    // credentials so a page refresh inside the grace window keeps this seat.
     disconnectOverlay.classList.add('hidden');
-    $('disconnectDetail').textContent = '正在自动重连…（30 秒内恢复可保留角色与位置）';
+    $('disconnectDetail').textContent = `正在自动重连…（${RULES.reconnectGraceMs / 1000} 秒内恢复可保留角色与位置）`;
+    if (net.playerId && net.resumeToken) saveSession(net.room, net.playerId, net.resumeToken);
   }
   if (status === 'removed') {
     // Kicked / left: return to the join screen (rejoinable), not a fatal block.
+    clearSession(joinRoom);
     showJoin(message);
   }
   if (status === 'error' && message) {
-    toast(message);
-    if (net.playerId && net.fatal) {
-      $('disconnectDetail').textContent = `${message}（自动重连已停止，请刷新）`;
+    if (net.fatal) {
+      // Retry can never succeed: back to the join screen. 'seat-live' means
+      // the server still sees this seat connected (disconnect race) — keep the
+      // credentials so a manual rejoin can resume once it drops.
+      if (code !== 'seat-live') clearSession(joinRoom);
+      showJoin(message);
+    } else {
+      toast(message);
     }
   }
   if (status === 'closed' && net.playerId) {
@@ -243,16 +310,25 @@ function showJoin(message?: string): void {
 }
 
 function join(): void {
+  // In-flight guard: `disabled` blocks clicks but not Enter, and a second
+  // join would leak the previous socket / spawn a ghost seat.
+  if (joinBtn.disabled) return;
+  const room = roomInput.value.trim() || '1';
+  if (!isValidRoomCode(room)) {
+    toast('房间号无效：仅字母/数字/_/-，1–16 位');
+    return;
+  }
   const typed = nameInput.value.trim();
   if (typed) saveName(typed);
   const name = typed || `玩家${Math.floor(Math.random() * 900 + 100)}`;
-  const room = roomInput.value.trim() || '1';
   joinBtn.disabled = true;
   createBtn.disabled = true;
   joinBtn.textContent = '连接中…';
+  joinRoom = room;
   const preferRole = params.get('role') as Role | null;
   const preferCombat = params.get('skill') as CombatSkill | null;
-  net.connect(room, name, preferRole ?? undefined, preferCombat ?? undefined);
+  const resume = loadSession(room);
+  net.connect(room, name, preferRole ?? undefined, preferCombat ?? undefined, resume ?? undefined);
 }
 
 /** Create = join a freshly generated code; the server seats the first joiner
@@ -264,8 +340,12 @@ function createRoom(): void {
 
 joinBtn.addEventListener('click', join);
 createBtn.addEventListener('click', createRoom);
-roomInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
-nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
+roomInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.repeat && !joinBtn.disabled) join();
+});
+nameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.repeat && !joinBtn.disabled) join();
+});
 startBtn.addEventListener('click', () => net.send({ type: 'start' }));
 leaveBtn.addEventListener('click', () => net.send({ type: 'leave' }));
 inviteBtn.addEventListener('click', async () => {
@@ -330,6 +410,8 @@ if (params.get('test') === '1') {
     state: () => ({
       playerId: net.playerId,
       room: net.room,
+      online: net.online,
+      epoch: net.epoch,
       hostId: net.latest?.hostId,
       phase: net.latest?.round.phase,
       roundId: net.latest?.round.roundId,
