@@ -29,19 +29,30 @@ describe('random spawn draw', () => {
     }
   });
 
-  it('keeps EVERY pair of spawns > minSpawnDistancePx apart (full room, 300 draws)', () => {
-    // Seeker↔hider AND hider↔hider: no hider starts within 10 capture ranges
-    // of the seeker, and no two players share/overlap a spawn.
+  it('keeps every hider > minSpawnDistancePx from the seeker (full room, 300 draws)', () => {
+    // The rule is seeker↔hider only: no hider starts within 10 capture ranges
+    // of the seeker.
     for (let seed = 1; seed <= 300; seed++) {
       const { seeker, hiders } = drawSpawns(RULES.maxHiders, seeded(seed));
       expect(hiders).toHaveLength(RULES.maxHiders);
-      const all = [seeker, ...hiders];
-      for (let i = 0; i < all.length; i++) {
-        for (let j = i + 1; j < all.length; j++) {
-          expect(dist(all[i], all[j])).toBeGreaterThan(RULES.minSpawnDistancePx);
+      for (const h of hiders) {
+        expect(dist(seeker, h)).toBeGreaterThan(RULES.minSpawnDistancePx);
+      }
+    }
+  });
+
+  it('leaves hider↔hider distance unconstrained', () => {
+    // With no pairwise rule, close hider pairs must occur across draws.
+    let sawClosePair = false;
+    for (let seed = 1; seed <= 300 && !sawClosePair; seed++) {
+      const { hiders } = drawSpawns(RULES.maxHiders, seeded(seed));
+      for (let i = 0; i < hiders.length && !sawClosePair; i++) {
+        for (let j = i + 1; j < hiders.length; j++) {
+          if (dist(hiders[i], hiders[j]) <= RULES.minSpawnDistancePx) sawClosePair = true;
         }
       }
     }
+    expect(sawClosePair).toBe(true);
   });
 
   it('is deterministic for a seeded rng and unpredictable across seeds', () => {

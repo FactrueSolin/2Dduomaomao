@@ -1,5 +1,6 @@
 import type { Role } from './rules';
 import type { CombatSkill, SkillKind } from './skills';
+import type { Point } from './map';
 
 export type Phase = 'lobby' | 'playing' | 'ended';
 export type RoundResult = 'seeker_win' | 'hiders_win';
@@ -67,6 +68,11 @@ export type ClientMessage =
        * snapshots. */
       resumeToken?: string;
       preferCombat?: CombatSkill;
+      /** DEBUG_ROLES only: requested spawn point, honored at round start for
+       * deterministic debugging (the screenshot bots pin their seats via the
+       * URL `spawn=x,y`). Ignored unless debug roles are enabled; the server
+       * only honors walkable points and falls back to the random draw else. */
+      preferSpawn?: Point;
     }
   | { type: 'move'; x: number; y: number; dir: number }
   | { type: 'start' }

@@ -184,25 +184,24 @@ describe('reconnect grace window', () => {
 });
 
 describe('random spawn draw', () => {
-  it('seats a full room on walkable floor, every pair > minSpawnDistancePx apart', () => {
+  it('seats a full room on walkable floor, every hider > minSpawnDistancePx from the seeker', () => {
     const { send, lastSnapshot } = setup();
     for (const id of ['c', 'd', 'e', 'f']) {
       send(id, { type: 'join', name: id.toUpperCase(), preferRole: 'hider' });
     }
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
-    const pts = lastSnapshot()!.players.map((p) => ({ x: p.x, y: p.y }));
-    expect(pts).toHaveLength(6);
-    for (const p of pts) {
+    const players = lastSnapshot()!.players;
+    expect(players).toHaveLength(6);
+    for (const p of players) {
       expect(circleHitsWall(p.x, p.y, RULES.playerRadius)).toBe(false);
     }
-    // Seeker↔hider AND hider↔hider: 10× capture range between ANY two spawns.
-    for (let i = 0; i < pts.length; i++) {
-      for (let j = i + 1; j < pts.length; j++) {
-        expect(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)).toBeGreaterThan(
-          RULES.minSpawnDistancePx,
-        );
-      }
+    // The rule is seeker↔hider only (10× capture range); hider↔hider is free.
+    const seeker = players.find((p) => p.role === 'seeker')!;
+    for (const h of players.filter((p) => p.role === 'hider')) {
+      expect(Math.hypot(h.x - seeker.x, h.y - seeker.y)).toBeGreaterThan(
+        RULES.minSpawnDistancePx,
+      );
     }
   });
 
@@ -217,6 +216,39 @@ describe('random spawn draw', () => {
     vi.advanceTimersByTime(100);
     const second = lastSnapshot()!.players.map((p) => `${p.x},${p.y}`);
     expect(second).not.toEqual(first);
+  });
+
+  it('honors preferSpawn pins in debug mode; unwalkable pins fall back to the draw', () => {
+    const { send, lastSnapshot } = setup([['a', 'A', 'seeker']]);
+    const pin = adjacentFloorPair()[0];
+    send('b', { type: 'join', name: 'B', preferRole: 'hider', preferSpawn: pin });
+    send('c', { type: 'join', name: 'C', preferRole: 'hider', preferSpawn: { x: -50, y: -50 } });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const players = lastSnapshot()!.players;
+    const b = players.find((p) => p.id === 'b')!;
+    expect(b.x).toBe(pin.x);
+    expect(b.y).toBe(pin.y);
+    const c = players.find((p) => p.id === 'c')!;
+    expect(circleHitsWall(c.x, c.y, RULES.playerRadius)).toBe(false);
+  });
+
+  it('ignores preferSpawn when debug roles are off', () => {
+    const bus = new Bus();
+    const room = new Room('nodebug', bus, {});
+    rooms.push(room);
+    const out: ServerMessage[] = [];
+    bus.subscribe<RoomOutput>('room.nodebug.out', (o) => out.push(o.msg));
+    const send = (clientId: string, msg: RoomInput['msg']) =>
+      bus.publish<RoomInput>('room.nodebug.in', { clientId, msg });
+    const pin = adjacentFloorPair()[0];
+    send('a', { type: 'join', name: 'A', preferRole: 'seeker' });
+    send('b', { type: 'join', name: 'B', preferRole: 'hider', preferSpawn: pin });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const snap = [...out].reverse().find((m): m is Snapshot => m.type === 'snapshot')!;
+    const b = snap.players.find((p) => p.id === 'b')!;
+    expect(Math.hypot(b.x - pin.x, b.y - pin.y)).toBeGreaterThan(1);
   });
 });
 

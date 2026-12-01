@@ -53,8 +53,8 @@ export const RULES = {
   /** Hider thin-fog opacity outside the seeker's visibility polygon (map stays
    * readable); multiplied by the vision ramp so eagle-eye clears it too. */
   hiderThinFogAlpha: 0.4,
-  /** Guaranteed minimum separation between ANY two spawn points (seeker↔hider
-   * and hider↔hider), px: 10× the capture range. Spawns are drawn randomly
+  /** Guaranteed minimum seeker↔hider spawn separation, px: 10× the capture
+   * range. Hider↔hider distance is unconstrained. Spawns are drawn randomly
    * each round under this rule (shared/src/spawn.ts). */
   minSpawnDistancePx: CAPTURE_DISTANCE * 10,
   /** A dropped socket keeps its seat (role/position) this long for reconnect. */

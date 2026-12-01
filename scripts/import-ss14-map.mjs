@@ -132,8 +132,8 @@ for (const comp of components.slice(1)) {
 let floorTotal = 0;
 for (const v of grid) if (v !== 0) floorTotal++;
 
-// Spawns are NOT baked into the map: each round draws random walkable tiles
-// under the pairwise-distance rule (shared/src/spawn.ts).
+// Spawns are NOT baked into the map: each round draws random walkable tiles,
+// every hider > 10× capture range from the seeker (shared/src/spawn.ts).
 
 // --- report -----------------------------------------------------------------
 const counts = [0, 0, 0];

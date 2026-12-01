@@ -125,10 +125,16 @@ async function main() {
   browser = await chromium.launch(channel ? { channel } : {});
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const base = 'http://localhost:5173/';
+  // DEBUG_ROLES spawn pins (join.preferSpawn via `spawn=x,y`): the historical
+  // fixed-spawn tiles, kept as deterministic camera positions for the visual
+  // contract while live rounds draw their spawns randomly.
+  const PIN_SEEKER = { x: 1410, y: 890 };
+  const PIN_HIDER = { x: 190, y: 750 };
+  const PIN_MATE = { x: 2570, y: 1010 };
   const seeker = await context.newPage();
   const hider = await context.newPage();
-  await seeker.goto(`${base}?room=shot&name=追击者Bot&role=seeker&auto=1&test=1`);
-  await hider.goto(`${base}?room=shot&name=逃跑者Bot&role=hider&auto=1&test=1`);
+  await seeker.goto(`${base}?room=shot&name=追击者Bot&role=seeker&auto=1&test=1&spawn=${PIN_SEEKER.x},${PIN_SEEKER.y}`);
+  await hider.goto(`${base}?room=shot&name=逃跑者Bot&role=hider&auto=1&test=1&spawn=${PIN_HIDER.x},${PIN_HIDER.y}`);
 
   const joined = () => !!window.__test && !!window.__test.state().playerId;
   await waitUntil(seeker, joined, 'seeker joined');
@@ -240,6 +246,15 @@ async function main() {
   }
   const seekerSpawn = opening.players.find((p) => p.role === 'seeker');
   const hiderSpawn = opening.players.find((p) => p.role === 'hider');
+  // The debug spawn pins must be honored server-side (preferSpawn).
+  for (const [p, pin, label] of [
+    [seekerSpawn, PIN_SEEKER, 'seeker'],
+    [hiderSpawn, PIN_HIDER, 'hider'],
+  ]) {
+    if (Math.hypot(p.x - pin.x, p.y - pin.y) > 1) {
+      throw new Error(`debug spawn pin not honored (${label})`);
+    }
+  }
   // Lock check teleports the SEEKER (seekers leave no trail, so no stub
   // appears in the hider's view); server must reject the position report.
   await teleport(seeker, seekerSpawn.x + 80, seekerSpawn.y, 250);
@@ -267,23 +282,9 @@ async function main() {
 
   // 3: hider walks a short path, leaving a trail (15s window). The 11s wait
   // proves the window: points older than the previous 10s rule must survive.
-  // Random spawns can sit in 1-tile maintenance tunnels or against walls, so
-  // a fixed +x walk may snap back to the same tile. step() prefers +x but
-  // falls back to other directions until the bot actually moves.
-  const step = async (page, from, dx, dy) => {
-    const offsets = [
-      [dx, dy], [-dx, dy], [dx, -dy], [-dx, -dy],
-      [dy, dx], [-dy, dx], [dy, -dx], [-dy, -dx],
-    ];
-    for (const [ox, oy] of offsets) {
-      const p = await snap(page, from.x + ox, from.y + oy);
-      if (Math.hypot(p.x - from.x, p.y - from.y) >= 20) return p;
-    }
-    throw new Error('no walkable step away from the current spot');
-  };
   let hp = { x: hiderSpawn.x, y: hiderSpawn.y };
   for (let i = 1; i <= 4; i++) {
-    hp = await step(hider, hp, 60, 0);
+    hp = await snap(hider, hiderSpawn.x + i * 60, hiderSpawn.y);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await sleep(11000);
@@ -292,7 +293,7 @@ async function main() {
   await shot(hider, '04-hider-trail.png');
   // Fresh segment so the fog trail in 05 stays bright despite the aged path.
   for (let i = 1; i <= 2; i++) {
-    hp = await step(hider, hp, 50, 0);
+    hp = await snap(hider, hp.x + 50, hp.y);
     await teleport(hider, hp.x, hp.y, 140);
   }
 
@@ -331,7 +332,7 @@ async function main() {
     'skill active',
   );
   for (let i = 1; i <= 3; i++) {
-    hp = await step(hider, hp, 50, 0);
+    hp = await snap(hider, hp.x + 50, hp.y);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await shot(hider, '06-hider-skill-no-trail.png');
@@ -347,7 +348,7 @@ async function main() {
     'hider skill over',
   );
   for (let i = 1; i <= 3; i++) {
-    hp = await step(hider, hp, 60, 0);
+    hp = await snap(hider, hp.x + 60, hp.y);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await shot(hider, '07-hider-trail-gap.png');
@@ -461,7 +462,7 @@ async function main() {
   // 21-31: hider combat skills (I slot). A teammate bot joins so bond has a
   // target; DEBUG_ROLES hooks force each skill deterministically.
   const teammate = await context.newPage();
-  await teammate.goto(`${base}?room=shot&name=队友Bot&role=hider&auto=1&test=1`);
+  await teammate.goto(`${base}?room=shot&name=队友Bot&role=hider&auto=1&test=1&spawn=${PIN_MATE.x},${PIN_MATE.y}`);
   await waitUntil(teammate, joined, 'teammate joined');
   await waitUntil(seeker, () => window.__test.state().players.length === 3, 'host sees teammate');
   await seeker.evaluate(() => window.__test.start());
@@ -573,23 +574,7 @@ async function main() {
   // 27-28: blink — gold landing dot, then the teleport itself. The landing
   // must match the preview (same pure function on client and server).
   await setCombat(hider, 'blink');
-  // The bot always faces +x (teleports never turn it). A random spawn can put
-  // it near the map edge, where the blink would back off to almost the same
-  // spot; pick a spot with a clear 160px forward run so the full-range landing
-  // is guaranteed to move it (>20px) and match the gold dot.
-  let blinkSpot = null;
-  for (const [ox, oy] of [[80, 0], [0, 0], [-80, 0], [0, 80], [0, -80], [120, 0], [-120, 0]]) {
-    const cand = await snap(hider, hp2.x + ox, hp2.y + oy);
-    const clear = await hider.evaluate(
-      ([ax, ay, bx, by]) => window.__test.los(ax, ay, bx, by),
-      [cand.x, cand.y, cand.x + 160, cand.y],
-    );
-    if (clear) {
-      blinkSpot = cand;
-      break;
-    }
-  }
-  if (!blinkSpot) throw new Error('no blink spot with a clear forward run');
+  const blinkSpot = await snap(hider, hp2.x + 80, hp2.y);
   await teleport(hider, blinkSpot.x, blinkSpot.y, 300);
   await waitUntil(hider, () => !!window.__test.state().flashTarget, 'blink landing preview');
   await shot(hider, '27-hider-blink-dot.png');
@@ -615,30 +600,12 @@ async function main() {
   // 29-31: bond — dark without a teammate in range, lit with one, then the
   // teleport beside the teammate.
   await setCombat(hider, 'bond');
-  // Random spawns (plus the hider's wanderings above) no longer guarantee the
-  // teammate starts out of bond range, so place it explicitly far away before
-  // asserting the dark/disabled state.
-  const hiderBondPos = await hider.evaluate(() => {
-    const s = window.__test.state();
-    return { x: s.me.x, y: s.me.y };
-  });
-  let farSpot = null;
-  for (const d of [400, 340, 280]) {
-    for (let a = 0; a < 16 && !farSpot; a++) {
-      const ang = (a / 16) * Math.PI * 2;
-      const cand = await snap(teammate, hiderBondPos.x + Math.cos(ang) * d, hiderBondPos.y + Math.sin(ang) * d);
-      if (Math.hypot(cand.x - hiderBondPos.x, cand.y - hiderBondPos.y) > 210) farSpot = cand;
-    }
-    if (farSpot) break;
-  }
-  if (!farSpot) throw new Error('bond fixture: no out-of-range teammate spot');
-  await teleport(teammate, farSpot.x, farSpot.y, 300);
   const farDist = await hider.evaluate(() => {
     const s = window.__test.state();
     const mate = s.players.find((p) => p.role === 'hider' && p.id !== s.playerId);
     return Math.hypot(mate.x - s.me.x, mate.y - s.me.y);
   });
-  if (farDist <= 210) throw new Error('bond fixture: teammate must be out of range');
+  if (farDist <= 210) throw new Error('bond fixture: teammate must start out of range');
   const bondDisabled = await hider.evaluate(
     () => document.getElementById('attackSkillBtn').disabled,
   );

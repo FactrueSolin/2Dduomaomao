@@ -12,6 +12,7 @@ describe('validateClientMessage', () => {
         resumeId: 'p1',
         resumeToken: 't1',
         preferCombat: 'blind',
+        preferSpawn: { x: 100, y: 200 },
       }),
     ).toEqual({
       type: 'join',
@@ -20,6 +21,7 @@ describe('validateClientMessage', () => {
       resumeId: 'p1',
       resumeToken: 't1',
       preferCombat: 'blind',
+      preferSpawn: { x: 100, y: 200 },
     });
     expect(validateClientMessage({ type: 'move', x: 1.5, y: -2, dir: 0 })).toEqual({
       type: 'move',
@@ -88,6 +90,11 @@ describe('validateClientMessage', () => {
     // Prototype-chain keys are not own catalog entries.
     expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: 'toString' })).toBeNull();
     expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: '__proto__' })).toBeNull();
+    expect(validateClientMessage({ type: 'join', name: 'A', preferSpawn: '100,200' })).toBeNull();
+    expect(validateClientMessage({ type: 'join', name: 'A', preferSpawn: { x: 100 } })).toBeNull();
+    expect(
+      validateClientMessage({ type: 'join', name: 'A', preferSpawn: { x: NaN, y: 200 } }),
+    ).toBeNull();
   });
 
   it('rejects non-finite move coordinates', () => {

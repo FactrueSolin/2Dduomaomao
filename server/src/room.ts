@@ -10,12 +10,14 @@ import {
   blinkLanding,
   bondLanding,
   bondTargetFor,
+  circleHitsWall,
   drawSpawns,
   randomFloorPoint,
   type ClientMessage,
   type CombatSkill,
   type GameEvent,
   type PlayerState,
+  type Point,
   type RoundResult,
   type RoundState,
   type ServerMessage,
@@ -34,6 +36,8 @@ interface Player extends PlayerState {
   preferRole?: 'seeker' | 'hider';
   /** DEBUG_ROLES only: requested combat skill for deterministic screenshots. */
   preferCombat?: CombatSkill;
+  /** DEBUG_ROLES only: requested spawn point, honored at round start. */
+  preferSpawn?: Point;
   /** Server-time ms when the socket dropped (0 while connected). */
   disconnectedAt: number;
 }
@@ -136,6 +140,7 @@ export class Room {
           msg.resumeId,
           msg.resumeToken,
           msg.preferCombat,
+          msg.preferSpawn,
         );
       case 'disconnect':
         return this.disconnect(clientId);
@@ -180,6 +185,7 @@ export class Room {
     resumeId?: string,
     resumeToken?: string,
     preferCombat?: CombatSkill,
+    preferSpawn?: Point,
   ): void {
     // Reconnect resume: reattach a dropped player inside the grace window,
     // keeping id/role/position. Allowed mid-round (unlike a fresh join).
@@ -256,6 +262,7 @@ export class Room {
       disconnectedAt: 0,
       preferRole: this.debugRoles ? preferRole : undefined,
       preferCombat: this.debugRoles ? preferCombat : undefined,
+      preferSpawn: this.debugRoles ? preferSpawn : undefined,
     };
     this.players.set(clientId, player);
     this.sockets.set(clientId, clientId);
@@ -363,8 +370,8 @@ export class Room {
     if (!seeker) seeker = players[Math.floor(Math.random() * players.length)];
     const hiders = players.filter((p) => p !== seeker);
     // Fresh random draw every round: seeker AND hiders appear at unpredictable
-    // walkable tiles, every pair > RULES.minSpawnDistancePx (10× capture range)
-    // apart — no fixed/prepared spawn points exist any more.
+    // walkable tiles; every hider > RULES.minSpawnDistancePx (10× capture
+    // range) from the seeker. Hider↔hider distance is unconstrained.
     const spawns = drawSpawns(hiders.length);
     // Unique draw per round: no two hiders share a combat skill. Debug
     // preferences are honored when still available (screenshot determinism).
@@ -392,6 +399,15 @@ export class Room {
         const spawn = spawns.hiders[hiders.indexOf(p)];
         p.x = spawn.x;
         p.y = spawn.y;
+      }
+      // DEBUG_ROLES: a requested spawn pins this seat for deterministic
+      // debugging (screenshot camera positions). Only walkable points are
+      // honored (out-of-bounds reads as wall); anything else keeps the draw.
+      // Pins intentionally bypass the distance rule — fixtures own their layout.
+      const pin = p.preferSpawn;
+      if (pin && !circleHitsWall(pin.x, pin.y, RULES.playerRadius)) {
+        p.x = pin.x;
+        p.y = pin.y;
       }
     }
     const startsAt = Date.now() + RULES.startCountdownMs;

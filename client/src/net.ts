@@ -2,6 +2,7 @@ import type {
   ClientMessage,
   CombatSkill,
   GameEvent,
+  Point,
   Role,
   ServerMessage,
   Snapshot,
@@ -44,6 +45,7 @@ export class Net {
   private name = '';
   private preferRole?: Role;
   private preferCombat?: CombatSkill;
+  private preferSpawn?: Point;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
   /** True once a request can never succeed by retrying (server fatal error or
@@ -66,6 +68,7 @@ export class Net {
     preferRole?: Role,
     preferCombat?: CombatSkill,
     resume?: { playerId: string; token: string },
+    preferSpawn?: Point,
   ): void {
     // Tear down any previous socket first: its handlers must not fire into
     // this session (ghost seats / stale fatal flags), and a pending retry must
@@ -90,6 +93,7 @@ export class Net {
     this.name = name;
     this.preferRole = preferRole;
     this.preferCombat = preferCombat;
+    this.preferSpawn = preferSpawn;
     this.fatal = false;
     this.removed = false;
     this.attempts = 0;
@@ -117,6 +121,7 @@ export class Net {
         name: this.name,
         preferRole: this.preferRole,
         preferCombat: this.preferCombat,
+        preferSpawn: this.preferSpawn,
         resumeId: this.playerId || undefined,
         resumeToken: this.resumeToken || undefined,
       });
