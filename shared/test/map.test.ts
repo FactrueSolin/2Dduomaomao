@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { RULES } from '../src/rules';
 import {
   COLS,
   GRID,
   ROWS,
-  SPAWNS,
-  TILE,
   buildRectGrid,
-  isWallAt,
   isWallTile,
   RECT_COLS,
   RECT_ROWS,
@@ -41,25 +37,9 @@ function bfs(
   return seen;
 }
 
-const tileIndex = (p: { x: number; y: number }, cols: number) =>
-  Math.floor(p.y / TILE) * cols + Math.floor(p.x / TILE);
-
 describe('active map (Saltern import)', () => {
   it('has consistent grid dimensions', () => {
     expect(GRID.length).toBe(COLS * ROWS);
-  });
-
-  it('places every spawn on floor', () => {
-    for (const p of [SPAWNS.seeker, ...SPAWNS.hiders]) {
-      expect(isWallAt(p.x, p.y)).toBe(false);
-    }
-  });
-
-  it('keeps every hider spawn at least minSpawnDistancePx from the seeker', () => {
-    for (const h of SPAWNS.hiders) {
-      const d = Math.hypot(h.x - SPAWNS.seeker.x, h.y - SPAWNS.seeker.y);
-      expect(d).toBeGreaterThanOrEqual(RULES.minSpawnDistancePx);
-    }
   });
 
   it('keeps the outer border solid (space void)', () => {
@@ -73,11 +53,11 @@ describe('active map (Saltern import)', () => {
     }
   });
 
-  it('connects all spawns and every floor tile in one component', () => {
-    const reached = bfs(GRID, COLS, ROWS, tileIndex(SPAWNS.seeker, COLS));
-    for (const h of SPAWNS.hiders) {
-      expect(reached.has(tileIndex(h, COLS))).toBe(true);
-    }
+  it('connects every floor tile in one component (any random spawn is reachable)', () => {
+    // Spawns are random walkable tiles now, so connectivity must hold from
+    // ANY floor tile — start the BFS from the first one.
+    const start = GRID.findIndex((v) => v !== 0);
+    const reached = bfs(GRID, COLS, ROWS, start);
     let floorCount = 0;
     for (let i = 0; i < GRID.length; i++) if (GRID[i] !== 0) floorCount++;
     // After the importer prunes unreachable pockets, no floor may be sealed off.

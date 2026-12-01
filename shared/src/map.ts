@@ -44,17 +44,6 @@ export interface Point {
   y: number;
 }
 
-const tileCenter = (t: readonly [number, number]): Point => ({
-  x: (t[0] + 0.5) * TILE,
-  y: (t[1] + 0.5) * TILE,
-});
-
-/** Chosen by the importer: seeker near the hub, hiders spread across decks. */
-export const SPAWNS: { seeker: Point; hiders: Point[] } = {
-  seeker: tileCenter(SALTERN.spawns.seeker),
-  hiders: SALTERN.spawns.hiders.map(tileCenter),
-};
-
 /** Imported map carries no room names; renderer skips labels when empty. */
 export const ROOM_LABELS: { name: string; x: number; y: number }[] = [];
 

@@ -1,9 +1,19 @@
 import { PNG } from 'pngjs';
-import { COLS, ROWS, WORLD_H, WORLD_W, isMaintTile, isWallTile, SPAWNS } from '@hideseek/shared';
+import {
+  COLS,
+  ROWS,
+  WORLD_H,
+  WORLD_W,
+  RULES,
+  isMaintTile,
+  isWallTile,
+  drawSpawns,
+} from '@hideseek/shared';
 
 /**
  * Renders the whole map to a PNG for visual inspection (GET /debug/map.png).
- * Red marker = seeker spawn, green markers = hider spawns.
+ * Spawns are rolled randomly per round, so the markers show ONE fresh sample
+ * draw (red = seeker, green = hiders, full room) re-rolled on every render.
  */
 export function renderMapPng(scale = 10): Buffer {
   const width = COLS * scale;
@@ -50,9 +60,10 @@ export function renderMapPng(scale = 10): Buffer {
     x: (p.x / WORLD_W) * width,
     y: (p.y / WORLD_H) * height,
   });
-  const s = toPx(SPAWNS.seeker);
+  const spawns = drawSpawns(RULES.maxHiders);
+  const s = toPx(spawns.seeker);
   dot(s.x, s.y, scale * 0.3, [239, 68, 68]);
-  for (const h of SPAWNS.hiders) {
+  for (const h of spawns.hiders) {
     const p = toPx(h);
     dot(p.x, p.y, scale * 0.3, [16, 185, 129]);
   }

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
   RULES,
-  SPAWNS,
   WORLD_W,
   WORLD_H,
   COMBAT_SKILLS,
@@ -11,6 +10,8 @@ import {
   blinkLanding,
   bondLanding,
   bondTargetFor,
+  drawSpawns,
+  randomFloorPoint,
   type ClientMessage,
   type CombatSkill,
   type GameEvent,
@@ -233,13 +234,15 @@ export class Room {
     }
     const name = (rawName || '').trim().slice(0, 16) || `玩家${this.players.size + 1}`;
     const token = randomUUID();
+    // Lobby placeholder seat: any walkable point; the round start rerolls it.
+    const seat = randomFloorPoint();
     const player: Player = {
       id: clientId,
       resumeToken: token,
       name,
       role: 'hider',
-      x: SPAWNS.seeker.x,
-      y: SPAWNS.seeker.y,
+      x: seat.x,
+      y: seat.y,
       dir: 0,
       captured: false,
       connected: true,
@@ -358,15 +361,11 @@ export class Room {
     // Debug mode (screenshots) honors requested roles; otherwise pick randomly.
     let seeker = players.find((p) => p.preferRole === 'seeker');
     if (!seeker) seeker = players[Math.floor(Math.random() * players.length)];
-    // Farthest-first assignment makes the seeker/hider spawn distance an
-    // enforced invariant (RULES.minSpawnDistancePx), not importer luck.
-    const hiderSpawns = [...SPAWNS.hiders].sort(
-      (a, b) =>
-        Math.hypot(b.x - SPAWNS.seeker.x, b.y - SPAWNS.seeker.y) -
-        Math.hypot(a.x - SPAWNS.seeker.x, a.y - SPAWNS.seeker.y),
-    );
-    let hiderIndex = 0;
     const hiders = players.filter((p) => p !== seeker);
+    // Fresh random draw every round: seeker AND hiders appear at unpredictable
+    // walkable tiles, every pair > RULES.minSpawnDistancePx (10× capture range)
+    // apart — no fixed/prepared spawn points exist any more.
+    const spawns = drawSpawns(hiders.length);
     // Unique draw per round: no two hiders share a combat skill. Debug
     // preferences are honored when still available (screenshot determinism).
     const deals = dealCombatSkills(
@@ -384,13 +383,13 @@ export class Room {
       p.dir = 0;
       if (p === seeker) {
         p.role = 'seeker';
-        p.x = SPAWNS.seeker.x;
-        p.y = SPAWNS.seeker.y;
+        p.x = spawns.seeker.x;
+        p.y = spawns.seeker.y;
       } else {
         p.role = 'hider';
         // Every hider keeps 无痕 on O; the ATTACK slot gets its dealt skill.
         p.attackSkill = deals[hiders.indexOf(p)];
-        const spawn = hiderSpawns[hiderIndex++ % hiderSpawns.length];
+        const spawn = spawns.hiders[hiders.indexOf(p)];
         p.x = spawn.x;
         p.y = spawn.y;
       }

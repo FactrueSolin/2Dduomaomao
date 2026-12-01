@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const OUT = 'screenshots';
@@ -81,21 +82,40 @@ async function shot(page, file) {
   console.log(`saved ${OUT}/${file}`);
 }
 
+// 8080 is the default server port, but another local app (e.g. a torrent
+// client's Web UI) may own it. Probe for a free port and pass it to BOTH the
+// server (PORT) and the client (VITE_SERVER_PORT) so the suite runs regardless.
+async function pickPort(start) {
+  for (let port = start; port < start + 20; port++) {
+    const free = await new Promise((resolve) => {
+      const srv = createServer();
+      srv.once('error', () => resolve(false));
+      srv.once('listening', () => srv.close(() => resolve(true)));
+      srv.listen(port);
+    });
+    if (free) return port;
+  }
+  throw new Error(`no free server port near ${start}`);
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
 
   const nonce = randomUUID();
+  const port = await pickPort(Number(process.env.PORT ?? 8080));
+  console.log(`server port: ${port}`);
   const serverChild = boot('server', ['--import', 'tsx', 'server/src/main.ts'], {
-    env: { ...process.env, DEBUG_ROLES: '1', PORT: '8080', HEALTH_NONCE: nonce },
+    env: { ...process.env, DEBUG_ROLES: '1', PORT: String(port), HEALTH_NONCE: nonce },
   });
   const clientChild = boot('client', ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
     cwd: 'client',
+    env: { ...process.env, VITE_SERVER_PORT: String(port) },
   });
-  await waitForHttp('http://localhost:8080/health', serverChild, { nonce });
+  await waitForHttp(`http://localhost:${port}/health`, serverChild, { nonce });
   await waitForHttp('http://localhost:5173/', clientChild);
 
   // Full-map debug render straight from the server.
-  const mapRes = await fetch('http://localhost:8080/debug/map.png');
+  const mapRes = await fetch(`http://localhost:${port}/debug/map.png`);
   await writeFile(`${OUT}/00-map-debug.png`, Buffer.from(await mapRes.arrayBuffer()));
   console.log(`saved ${OUT}/00-map-debug.png`);
 
@@ -247,9 +267,23 @@ async function main() {
 
   // 3: hider walks a short path, leaving a trail (15s window). The 11s wait
   // proves the window: points older than the previous 10s rule must survive.
+  // Random spawns can sit in 1-tile maintenance tunnels or against walls, so
+  // a fixed +x walk may snap back to the same tile. step() prefers +x but
+  // falls back to other directions until the bot actually moves.
+  const step = async (page, from, dx, dy) => {
+    const offsets = [
+      [dx, dy], [-dx, dy], [dx, -dy], [-dx, -dy],
+      [dy, dx], [-dy, dx], [dy, -dx], [-dy, -dx],
+    ];
+    for (const [ox, oy] of offsets) {
+      const p = await snap(page, from.x + ox, from.y + oy);
+      if (Math.hypot(p.x - from.x, p.y - from.y) >= 20) return p;
+    }
+    throw new Error('no walkable step away from the current spot');
+  };
   let hp = { x: hiderSpawn.x, y: hiderSpawn.y };
   for (let i = 1; i <= 4; i++) {
-    hp = await snap(hider, hiderSpawn.x + i * 60, hiderSpawn.y);
+    hp = await step(hider, hp, 60, 0);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await sleep(11000);
@@ -258,7 +292,7 @@ async function main() {
   await shot(hider, '04-hider-trail.png');
   // Fresh segment so the fog trail in 05 stays bright despite the aged path.
   for (let i = 1; i <= 2; i++) {
-    hp = await snap(hider, hp.x + 50, hp.y);
+    hp = await step(hider, hp, 50, 0);
     await teleport(hider, hp.x, hp.y, 140);
   }
 
@@ -297,7 +331,7 @@ async function main() {
     'skill active',
   );
   for (let i = 1; i <= 3; i++) {
-    hp = await snap(hider, hp.x + 50, hp.y);
+    hp = await step(hider, hp, 50, 0);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await shot(hider, '06-hider-skill-no-trail.png');
@@ -313,7 +347,7 @@ async function main() {
     'hider skill over',
   );
   for (let i = 1; i <= 3; i++) {
-    hp = await snap(hider, hp.x + 60, hp.y);
+    hp = await step(hider, hp, 60, 0);
     await teleport(hider, hp.x, hp.y, 140);
   }
   await shot(hider, '07-hider-trail-gap.png');
@@ -539,7 +573,23 @@ async function main() {
   // 27-28: blink — gold landing dot, then the teleport itself. The landing
   // must match the preview (same pure function on client and server).
   await setCombat(hider, 'blink');
-  const blinkSpot = await snap(hider, hp2.x + 80, hp2.y);
+  // The bot always faces +x (teleports never turn it). A random spawn can put
+  // it near the map edge, where the blink would back off to almost the same
+  // spot; pick a spot with a clear 160px forward run so the full-range landing
+  // is guaranteed to move it (>20px) and match the gold dot.
+  let blinkSpot = null;
+  for (const [ox, oy] of [[80, 0], [0, 0], [-80, 0], [0, 80], [0, -80], [120, 0], [-120, 0]]) {
+    const cand = await snap(hider, hp2.x + ox, hp2.y + oy);
+    const clear = await hider.evaluate(
+      ([ax, ay, bx, by]) => window.__test.los(ax, ay, bx, by),
+      [cand.x, cand.y, cand.x + 160, cand.y],
+    );
+    if (clear) {
+      blinkSpot = cand;
+      break;
+    }
+  }
+  if (!blinkSpot) throw new Error('no blink spot with a clear forward run');
   await teleport(hider, blinkSpot.x, blinkSpot.y, 300);
   await waitUntil(hider, () => !!window.__test.state().flashTarget, 'blink landing preview');
   await shot(hider, '27-hider-blink-dot.png');
@@ -565,12 +615,30 @@ async function main() {
   // 29-31: bond — dark without a teammate in range, lit with one, then the
   // teleport beside the teammate.
   await setCombat(hider, 'bond');
+  // Random spawns (plus the hider's wanderings above) no longer guarantee the
+  // teammate starts out of bond range, so place it explicitly far away before
+  // asserting the dark/disabled state.
+  const hiderBondPos = await hider.evaluate(() => {
+    const s = window.__test.state();
+    return { x: s.me.x, y: s.me.y };
+  });
+  let farSpot = null;
+  for (const d of [400, 340, 280]) {
+    for (let a = 0; a < 16 && !farSpot; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const cand = await snap(teammate, hiderBondPos.x + Math.cos(ang) * d, hiderBondPos.y + Math.sin(ang) * d);
+      if (Math.hypot(cand.x - hiderBondPos.x, cand.y - hiderBondPos.y) > 210) farSpot = cand;
+    }
+    if (farSpot) break;
+  }
+  if (!farSpot) throw new Error('bond fixture: no out-of-range teammate spot');
+  await teleport(teammate, farSpot.x, farSpot.y, 300);
   const farDist = await hider.evaluate(() => {
     const s = window.__test.state();
     const mate = s.players.find((p) => p.role === 'hider' && p.id !== s.playerId);
     return Math.hypot(mate.x - s.me.x, mate.y - s.me.y);
   });
-  if (farDist <= 210) throw new Error('bond fixture: teammate must start out of range');
+  if (farDist <= 210) throw new Error('bond fixture: teammate must be out of range');
   const bondDisabled = await hider.evaluate(
     () => document.getElementById('attackSkillBtn').disabled,
   );
