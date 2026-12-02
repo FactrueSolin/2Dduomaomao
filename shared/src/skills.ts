@@ -130,7 +130,7 @@ export const COMBAT_SKILLS: Record<CombatSkill, SkillDef> = {
     needsLos: false,
     canMiss: false,
     needsTeammate: false,
-    summary: `沿前进方向瞬移 ${combatRange}px，可穿墙`,
+    summary: `沿前进方向瞬移，可穿墙`,
   },
   bond: {
     kind: 'bond',
@@ -142,7 +142,7 @@ export const COMBAT_SKILLS: Record<CombatSkill, SkillDef> = {
     needsLos: false,
     canMiss: false,
     needsTeammate: true,
-    summary: `瞬移到 ${bondRange}px 内最远的队友身边；范围内没有队友时无法发动`,
+    summary: `瞬移到范围内最远的队友身边；范围内没有队友时无法发动`,
   },
 };
 
@@ -161,7 +161,7 @@ export const SEEKER_ATTACK_SKILLS: Record<SeekerAttackSkill, SkillDef> = {
     needsLos: false,
     canMiss: false,
     needsTeammate: false,
-    summary: `${sec(RULES.nightfallDurationMs)} 内移速 +${Math.round((RULES.nightfallSpeedMult - 1) * 100)}%；所有逃跑者看不见你、你的视野范围和其他逃跑者，只能看见自己和自己的轨迹（迷雾颜色更深 ${Math.round(RULES.nightfallFogDarken * 100)}%）`,
+    summary: `${sec(RULES.nightfallDurationMs)} 内移速 +${Math.round((RULES.nightfallSpeedMult - 1) * 100)}%；所有逃跑者都看不见你`,
   },
   dominion: {
     kind: 'dominion',
@@ -173,7 +173,7 @@ export const SEEKER_ATTACK_SKILLS: Record<SeekerAttackSkill, SkillDef> = {
     needsLos: false,
     canMiss: false,
     needsTeammate: false,
-    summary: `${sec(RULES.dominionDurationMs)} 内所有逃跑者无法移动（速度直接归零）`,
+    summary: `${sec(RULES.dominionDurationMs)} 内所有逃跑者无法移动`,
   },
 };
 
@@ -183,7 +183,7 @@ export const SEEKER_ATTACK_SKILL_KINDS = Object.keys(SEEKER_ATTACK_SKILLS) as Se
  * page derive their capture copy from here so the wording stays in one place. */
 export const CAPTURE_INFO = {
   name: '捕捉',
-  summary: `靠近逃跑者 ${RULES.captureDistance}px 内且视线通畅时捕捉键亮起，按下即可抓住对方`,
+  summary: `靠近逃跑者且视线通畅时捕捉键亮起，按下即可抓住对方`,
 } as const;
 
 /** One random combat skill per hider per round (uniform over the pool). */

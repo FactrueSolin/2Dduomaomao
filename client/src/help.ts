@@ -24,7 +24,7 @@ const SKILL_NOTES: Record<CombatSkill, string> = {
 /** Extra play advice per seeker attack skill. */
 const SEEKER_ATTACK_NOTES: Record<SeekerAttackSkill, string> = {
   nightfall: '黑夜降临期间逃跑者看不见你——趁机贴近或绕后；他们只能看见自己和自己的轨迹。',
-  dominion: '禁锢期间逃跑者速度归零，趁机拉近距离完成捕捉（P）。',
+  dominion: '禁锢期间趁机拉近距离完成捕捉（P）。',
 };
 
 /**
@@ -107,7 +107,7 @@ export function renderHelp(el: HTMLElement): void {
           <div class="font-semibold text-red-600 mb-1">追击者（红）</div>
           <p class="text-sm text-gray-600 leading-relaxed">
             在时间耗尽前抓住所有逃跑者。移动比逃跑者快 ${speedEdge}%；视野只被墙遮挡、没有距离上限——视线通畅的地方多远都看得见。
-            靠近逃跑者 ${RULES.captureDistance}px 内且视线通畅时捕捉键亮起，按 ${special} 捕捉。
+            靠近逃跑者且视线通畅时捕捉键亮起，按 ${special} 捕捉。
             开局随机抽一种攻击技能（${attack}）：黑夜降临 / 君临天下（见下）。
           </p>
         </div>
