@@ -75,3 +75,23 @@ export function seekerVisionAt(
   }
   return { ...eagleEyeAt(skillUntil, now), visionRadius: null };
 }
+
+/**
+ * Hider-side 黑夜降临 darkness factor: 0 = normal view, 1 = full nightfall
+ * (own deep fog, only self + own trail visible). Ramps in over visionRampMs
+ * at the window start, holds, then ramps back out after the window — the fog
+ * never snaps over the player, preserving their sense of position (same
+ * anti-jump rule as eagle-eye). Pure and server-clock based so every client
+ * renders the same transition. The caller must check the seeker's drawn
+ * attack skill is 'nightfall'; attackUntil alone carries the window.
+ */
+export function nightfallFactorAt(attackUntil: number, now: number): number {
+  if (attackUntil <= 0) return 0;
+  const start = attackUntil - RULES.nightfallDurationMs;
+  const ramp = RULES.visionRampMs;
+  if (now < start) return 0;
+  if (now < start + ramp) return smoothstep((now - start) / ramp);
+  if (now < attackUntil) return 1;
+  if (now < attackUntil + ramp) return 1 - smoothstep((now - attackUntil) / ramp);
+  return 0;
+}

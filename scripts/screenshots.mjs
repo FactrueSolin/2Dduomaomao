@@ -642,6 +642,10 @@ async function main() {
     },
     'nightfall active',
   );
+  // Mid-ramp capture BEFORE the speed test eats the 400ms ramp: thin fog
+  // fading out / deep fog fading in, entities semi-transparent.
+  await sleep(100);
+  await shot(hider, '36-hider-nightfall-ramp.png');
   const nightBtn = await seeker.evaluate(
     () => document.getElementById('attackSkillBtn').textContent,
   );
@@ -666,6 +670,7 @@ async function main() {
     () => document.getElementById('debuffBadge').textContent.includes('黑夜降临'),
     'hider nightfall badge',
   );
+  await sleep(100); // speed test already ran past the 400ms ramp: full darkness
   await shot(hider, '33-hider-nightfall.png');
   await waitUntil(
     seeker,

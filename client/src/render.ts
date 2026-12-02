@@ -6,12 +6,12 @@ import {
   TILE,
   WORLD_H,
   WORLD_W,
-  activeSeekerAttack,
   attackDefFor,
   displayName,
   hasLineOfSight,
   isWallTile,
   isMaintTile,
+  nightfallFactorAt,
   raycastWall,
   seekerVisionAt,
   type TrailPoint,
@@ -51,7 +51,9 @@ const COLORS = {
  * eagle-eye clears the fog. During the seeker's 黑夜降临, every hider instead
  * sees ONLY themselves and their own trail under their own deep wall-occlusion
  * fog (color darkened by RULES.nightfallFogDarken); the seeker, other hiders
- * and the seeker's visibility polygon are all hidden. Everything is client-side.
+ * and the seeker's visibility polygon are all hidden. The switch ramps over
+ * visionRampMs (fog crossfade + entity fade), never snapping, so the player
+ * keeps their sense of position. Everything is client-side.
  */
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -149,11 +151,15 @@ export class Renderer {
     const playing = snap.round.phase === 'playing';
     // 黑夜降临 (hider side): the seeker's attack window replaces the hider's
     // seeker-polygon thin fog with their OWN deep fog and hides every other
-    // entity — only self + own trail remain visible.
-    const nightfall =
-      me?.role === 'hider' &&
-      playing &&
-      activeSeekerAttack(snap.players, serverNow) === 'nightfall';
+    // entity. nightfallFactor ramps 0 -> 1 -> 1 -> 0 over visionRampMs at the
+    // window edges (nightfallFactorAt), so the darkness crossfades in/out
+    // instead of snapping over the player.
+    const nightfallSeeker =
+      me?.role === 'hider' ? snap.players.find((p) => p.role === 'seeker') : undefined;
+    const nightfallFactor =
+      playing && nightfallSeeker?.attackSkill === 'nightfall'
+        ? nightfallFactorAt(nightfallSeeker.attackUntil, serverNow)
+        : 0;
 
     // Hider entities (players + trails) are invisible inside the seeker's fog:
     // only a clear wall-occlusion line of sight reveals them. Eagle-eye clears
@@ -176,9 +182,6 @@ export class Renderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const p of snap.players) {
-      // During nightfall every trail but your own is hidden; your own is
-      // re-drawn AFTER the deep fog so it stays fully readable.
-      if (nightfall) continue;
       const buffer = game.trails.get(p.id);
       if (!buffer) continue;
       const points = buffer.getPoints(now);
@@ -187,7 +190,11 @@ export class Renderer {
       // fully occluded segments fade with the eagle-eye reveal instead.
       const vis = cullHiders ? points.map((pt) => sees(pt)) : null;
       const color = p.id === net.playerId ? COLORS.trailSelf : COLORS.trailOther;
-      this.strokeTrail(points, vis, reveal, inv, now, color);
+      // Nightfall fades every pre-fog trail out with the ramp; your own trail
+      // is re-drawn AFTER the deep fog (below) so it stays fully readable.
+      const mul = 1 - nightfallFactor;
+      if (mul <= 0.01) continue;
+      this.strokeTrail(points, vis, reveal, inv, now, color, mul);
     }
     ctx.globalAlpha = 1;
 
@@ -239,11 +246,14 @@ export class Renderer {
 
     // --- players --------------------------------------------------------------
     for (const p of snap.players) {
-      // Nightfall hides the seeker and every other hider from this hider.
-      if (nightfall && p.id !== net.playerId) continue;
       const v = game.viewOf(p);
       const r = drawR;
       let alpha = p.connected ? 1 : 0.45; // dropped players render ghosted
+      // Nightfall fades the seeker and every other hider out with the ramp.
+      if (nightfallFactor > 0 && p.id !== net.playerId) {
+        alpha *= 1 - nightfallFactor;
+        if (alpha <= 0.01) continue; // fully dark: draw nothing (label included)
+      }
       if (cullHiders && p.role === 'hider') {
         alpha *= sees(v) ? 1 : reveal;
         if (alpha <= 0.01) continue; // fog-hidden: draw nothing (label included)
@@ -321,12 +331,30 @@ export class Renderer {
     // --- thin fog (hider): the seeker's exact blind spots, lightly hazed -----
     // Same unlimited wall-occlusion polygon as the seeker's own fog at a thin
     // alpha, scaled by the same eagle-eye fog factor so it clears in sync.
-    // During 黑夜降临 the seeker's polygon is NOT shown (the hider must not see
-    // the seeker's vision range): the hider gets their own deep fog instead,
-    // with the fog color darkened by RULES.nightfallFogDarken.
+    // During 黑夜降临 the seeker's polygon crossfades OUT while the hider's OWN
+    // deep fog (color darkened by RULES.nightfallFogDarken) crossfades IN over
+    // visionRampMs — the hider never sees the seeker's vision range in the
+    // dark, and the fog never snaps over them.
     if (me?.role === 'hider' && playing) {
-      if (nightfall) {
-        this.drawFog(game.local.x, game.local.y, vp, RULES.fogAlpha, null, RULES.nightfallFogDarken);
+      if (nightfallSeeker && nightfallFactor < 0.99) {
+        const v = seekerVisionAt(nightfallSeeker.skillUntil, nightfallSeeker.blindUntil, serverNow);
+        const alpha = RULES.hiderThinFogAlpha * v.fogFactor * (1 - nightfallFactor);
+        if (alpha > 0.01) {
+          const sv = game.viewOf(nightfallSeeker);
+          this.drawFog(sv.x, sv.y, vp, alpha, v.visionRadius);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(this.fog, 0, 0);
+        }
+      }
+      if (nightfallFactor > 0.01) {
+        this.drawFog(
+          game.local.x,
+          game.local.y,
+          vp,
+          RULES.fogAlpha * nightfallFactor,
+          null,
+          RULES.nightfallFogDarken,
+        );
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(this.fog, 0, 0);
         // Own trail on top of the deep fog: you always see your own trail.
@@ -335,27 +363,16 @@ export class Renderer {
           ctx.setTransform(vp.scale, 0, 0, vp.scale, vp.ox, vp.oy);
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
-          this.strokeTrail(buffer.getPoints(now), null, 1, inv, now, COLORS.trailSelf);
+          this.strokeTrail(buffer.getPoints(now), null, 1, inv, now, COLORS.trailSelf, nightfallFactor);
           ctx.globalAlpha = 1;
-        }
-      } else {
-        const seeker = snap.players.find((p) => p.role === 'seeker');
-        if (seeker) {
-          const v = seekerVisionAt(seeker.skillUntil, seeker.blindUntil, serverNow);
-          const alpha = RULES.hiderThinFogAlpha * v.fogFactor;
-          if (alpha > 0.01) {
-            const sv = game.viewOf(seeker);
-            this.drawFog(sv.x, sv.y, vp, alpha, v.visionRadius);
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.drawImage(this.fog, 0, 0);
-          }
         }
       }
     }
   }
 
-  /** One trail polyline: age fade × fog reveal, never bridging suppression
-   * gaps. `vis` carries per-point seeker LOS when the seeker culls entities. */
+  /** One trail polyline: age fade × fog reveal × `mul` (nightfall crossfade),
+   * never bridging suppression gaps. `vis` carries per-point seeker LOS when
+   * the seeker culls entities. */
   private strokeTrail(
     points: TrailPoint[],
     vis: boolean[] | null,
@@ -363,6 +380,7 @@ export class Renderer {
     inv: number,
     now: number,
     color: string,
+    mul = 1,
   ): void {
     const ctx = this.ctx;
     ctx.strokeStyle = color;
@@ -372,7 +390,7 @@ export class Renderer {
       const factor = !vis || vis[i - 1] || vis[i] ? 1 : reveal;
       if (factor <= 0.01) continue; // fog-hidden: skip the stroke entirely
       const age = now - points[i].t;
-      ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8 * factor;
+      ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8 * factor * mul;
       ctx.beginPath();
       ctx.moveTo(points[i - 1].x, points[i - 1].y);
       ctx.lineTo(points[i].x, points[i].y);

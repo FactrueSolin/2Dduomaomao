@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { seekerVisionAt } from '../src/vision';
+import { nightfallFactorAt, seekerVisionAt } from '../src/vision';
 import { RULES } from '../src/rules';
 
 const zoomed = 1 / RULES.seekerSkillZoomMult;
@@ -79,5 +79,33 @@ describe('blind debuff (致盲)', () => {
 
   it('ignores an expired blind window', () => {
     expect(seekerVisionAt(0, blindUntil, blindUntil + ramp + 1000)).toEqual(idle);
+  });
+});
+
+describe('nightfall hider darkness ramp (黑夜降临)', () => {
+  const nfUntil = 300000;
+  const nfStart = nfUntil - RULES.nightfallDurationMs;
+
+  it('is 0 outside the window and its ramps', () => {
+    expect(nightfallFactorAt(0, 5000)).toBe(0);
+    expect(nightfallFactorAt(nfUntil, nfStart - 1)).toBe(0);
+    expect(nightfallFactorAt(nfUntil, nfUntil + ramp + 1000)).toBe(0);
+  });
+
+  it('ramps in smoothly, holds at 1, then ramps back out (no snap)', () => {
+    const mid = nightfallFactorAt(nfUntil, nfStart + ramp / 2);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1);
+    expect(nightfallFactorAt(nfUntil, nfStart + ramp)).toBe(1);
+    expect(nightfallFactorAt(nfUntil, nfUntil - 1)).toBe(1);
+    const out = nightfallFactorAt(nfUntil, nfUntil + ramp / 2);
+    expect(out).toBeGreaterThan(0);
+    expect(out).toBeLessThan(1);
+  });
+
+  it('is continuous at every phase boundary', () => {
+    expect(nightfallFactorAt(nfUntil, nfStart)).toBe(0);
+    expect(nightfallFactorAt(nfUntil, nfUntil)).toBe(1);
+    expect(nightfallFactorAt(nfUntil, nfUntil + ramp)).toBe(0);
   });
 });
