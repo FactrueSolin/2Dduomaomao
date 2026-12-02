@@ -1,10 +1,10 @@
 import {
-  COMBAT_SKILLS,
   RULES,
   TELEPORT_GAP_PX,
   TILE,
   TrailBuffer,
   abilityFor,
+  attackDefFor,
   blinkLanding,
   bondTargetFor,
   canCapture,
@@ -55,7 +55,8 @@ export class Game {
         e.preventDefault();
       }
       // Function keys dispatch through the reserved semantic slots (I/O/P);
-      // see shared/src/input.ts. P (special) and unbound slots are no-ops.
+      // see shared/src/input.ts. I = either role's drawn attack skill, O =
+      // escape skill, P = seeker capture (hider P stays a no-op).
       const me = this.net.me();
       if (!e.repeat && me) {
         const ability = abilityFor(me.role, e.code);
@@ -76,7 +77,7 @@ export class Game {
     if (blocked) this.keys.clear();
   }
 
-  /** I (attack slot) / on-screen button: capture (seeker only). */
+  /** P (special slot) / on-screen button: capture (seeker only). */
   action(): void {
     const me = this.net.me();
     const snap = this.net.latest;
@@ -88,7 +89,7 @@ export class Game {
   }
 
   /** Skill slot / on-screen button: escape (O) = hider 无痕 / seeker
-   * 众神之父赐我视野; attack (I) = the hider's drawn combat skill. */
+   * 众神之父赐我视野; attack (I) = EITHER role's drawn attack skill. */
   useSkill(slot: 'attack' | 'escape'): void {
     const me = this.net.me();
     const snap = this.net.latest;
@@ -98,7 +99,7 @@ export class Game {
     if (slot === 'escape') {
       if (now < me.skillReadyAt) return;
     } else {
-      if (me.role !== 'hider' || !me.attackSkill || now < me.attackReadyAt) return;
+      if (!me.attackSkill || now < me.attackReadyAt) return;
       // Bond cannot whiff: it only fires with a teammate inside the range.
       if (me.attackSkill === 'bond' && !this.bondTargetId) return;
     }
@@ -156,33 +157,39 @@ export class Game {
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
       }
-      this.vel = stepVelocity(this.vel, ix, iy, dt, me.role, speedMultFor(me, serverNow));
-      const moved = moveWithCollision(
-        this.local.x,
-        this.local.y,
-        this.vel.x * dt,
-        this.vel.y * dt,
-        RULES.playerRadius,
-      );
-      // Slide along walls: keep the tangential part of velocity, drop only the
-      // part pushing into a contact. A head-on corner assist redirects momentum
-      // around the vertex so the player squeezes past instead of stopping dead.
-      if (moved.cornerAssist) {
-        const sp = Math.hypot(this.vel.x, this.vel.y);
-        this.vel = { x: moved.cornerAssist.x * sp, y: moved.cornerAssist.y * sp };
+      const speedMult = speedMultFor(me, serverNow, snap.players);
+      if (speedMult === 0) {
+        // 君临天下: hard freeze — velocity zeroes at once, no friction coast.
+        this.vel = { x: 0, y: 0 };
       } else {
-        for (const n of moved.normals) {
-          const into = this.vel.x * n.x + this.vel.y * n.y;
-          if (into < 0) {
-            this.vel.x -= n.x * into;
-            this.vel.y -= n.y * into;
+        this.vel = stepVelocity(this.vel, ix, iy, dt, me.role, speedMult);
+        const moved = moveWithCollision(
+          this.local.x,
+          this.local.y,
+          this.vel.x * dt,
+          this.vel.y * dt,
+          RULES.playerRadius,
+        );
+        // Slide along walls: keep the tangential part of velocity, drop only the
+        // part pushing into a contact. A head-on corner assist redirects momentum
+        // around the vertex so the player squeezes past instead of stopping dead.
+        if (moved.cornerAssist) {
+          const sp = Math.hypot(this.vel.x, this.vel.y);
+          this.vel = { x: moved.cornerAssist.x * sp, y: moved.cornerAssist.y * sp };
+        } else {
+          for (const n of moved.normals) {
+            const into = this.vel.x * n.x + this.vel.y * n.y;
+            if (into < 0) {
+              this.vel.x -= n.x * into;
+              this.vel.y -= n.y * into;
+            }
           }
         }
-      }
-      this.local.x = moved.x;
-      this.local.y = moved.y;
-      if (Math.hypot(this.vel.x, this.vel.y) > 10) {
-        this.local.dir = Math.atan2(this.vel.y, this.vel.x);
+        this.local.x = moved.x;
+        this.local.y = moved.y;
+        if (Math.hypot(this.vel.x, this.vel.y) > 10) {
+          this.local.dir = Math.atan2(this.vel.y, this.vel.x);
+        }
       }
       this.sendAccum += dt;
       if (this.sendAccum >= 1 / RULES.positionSendHz) {
@@ -240,11 +247,11 @@ export class Game {
     this.bondTargetId = null;
     this.flashTarget = null;
     if (playing && me.role === 'hider' && !me.captured && unlocked && me.attackSkill) {
-      const def = COMBAT_SKILLS[me.attackSkill];
-      if (def.needsTeammate) {
+      const def = attackDefFor(me.role, me.attackSkill);
+      if (def?.needsTeammate) {
         this.bondTargetId = bondTargetFor(me.id, this.local, snap.players)?.id ?? null;
       }
-      if (me.attackSkill === 'blink' && serverNow >= me.attackReadyAt) {
+      if (def && me.attackSkill === 'blink' && serverNow >= me.attackReadyAt) {
         this.flashTarget = blinkLanding(
           this.local.x,
           this.local.y,

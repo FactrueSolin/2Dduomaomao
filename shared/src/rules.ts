@@ -34,6 +34,18 @@ export const RULES = {
   hasteSpeedMult: 2,
   /** Slowed seeker top speed as a fraction of the HIDER base speed. */
   slowedSeekerSpeedRatio: 0.9,
+  /** Seeker attack skills (黑夜降临/君临天下): cooldown measured from activation. */
+  seekerAttackCooldownMs: 45000,
+  /** 黑夜降临: length of the darkness window on every hider. */
+  nightfallDurationMs: 5000,
+  /** 黑夜降临: seeker top-speed multiplier while active. */
+  nightfallSpeedMult: 2,
+  /** 黑夜降临: how much darker the hider-side fog COLOR gets (RGB channels
+   * multiplied by 1 - this; the hider fog also switches from the seeker's
+   * thin polygon to their own deep wall-occlusion polygon). */
+  nightfallFogDarken: 0.2,
+  /** 君临天下: length of the window in which every hider's speed is zero. */
+  dominionDurationMs: 2000,
   /** Seeker eagle-eye skill: length of the no-fog + zoom-out window. */
   seekerSkillDurationMs: 3000,
   /** Seeker skill cooldown measured from activation. */

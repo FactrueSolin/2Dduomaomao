@@ -85,6 +85,17 @@ describe('validateClientMessage', () => {
     expect(validateClientMessage({ type: 'join', name: 'A', resumeId: 5 })).toBeNull();
     expect(validateClientMessage({ type: 'join', name: 'A', resumeToken: {} })).toBeNull();
     expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: 'nope' })).toBeNull();
+    // Seeker attack skills are valid preferCombat values too.
+    expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: 'nightfall' })).toEqual({
+      type: 'join',
+      name: 'A',
+      preferCombat: 'nightfall',
+    });
+    expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: 'dominion' })).toEqual({
+      type: 'join',
+      name: 'A',
+      preferCombat: 'dominion',
+    });
     // Prototype-chain keys are not own catalog entries.
     expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: 'toString' })).toBeNull();
     expect(validateClientMessage({ type: 'join', name: 'A', preferCombat: '__proto__' })).toBeNull();

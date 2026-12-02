@@ -6,7 +6,7 @@
     <title>2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏</title>
     <meta
       name="description"
-      content="2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。"
+      content="2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，开局随机获得黑夜降临、君临天下等攻击技能；逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。"
     />
     <meta
       name="keywords"
@@ -21,7 +21,7 @@
     <meta property="og:title" content="2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏" />
     <meta
       property="og:description"
-      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
+      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能，双方开局各随机一种攻击技能（黑夜降临/君临天下等）。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
     />
     <meta property="og:url" content="__SITE_URL__/" />
     <meta property="og:image" content="__SITE_URL__/og-image.png" />
@@ -33,7 +33,7 @@
     <meta name="twitter:title" content="2D 躲猫猫 - 免费在线多人联机躲猫猫网页游戏" />
     <meta
       name="twitter:description"
-      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
+      content="追击者迷雾追捕 vs 逃跑者无痕+随机进攻技能，双方开局各随机一种攻击技能（黑夜降临/君临天下等）。创建房间邀请好友，浏览器即开即玩的免费在线多人联机躲猫猫网页游戏。"
     />
     <meta name="twitter:image" content="__SITE_URL__/og-image.png" />
     <script type="application/ld+json">
@@ -44,7 +44,7 @@
         "alternateName": "Hide & Seek 2D",
         "url": "__SITE_URL__/",
         "image": "__SITE_URL__/og-image.png",
-        "description": "2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。",
+        "description": "2D 躲猫猫是一款免费在线的多人联机躲猫猫网页游戏：追击者透过只被墙遮挡的战争迷雾追捕，开局随机获得黑夜降临、君临天下等攻击技能；逃跑者用无痕与致盲、加速、减速、闪现、命运共同体等随机进攻技能求生。创建房间邀请好友，浏览器即开即玩，无需下载。",
         "inLanguage": "zh-CN",
         "genre": ["躲猫猫", "非对称多人", "休闲竞技"],
         "playMode": "MultiPlayer",
@@ -76,7 +76,7 @@
       >
         <p class="font-bold text-black">2D 躲猫猫 — 免费在线多人联机躲猫猫网页游戏</p>
         <p>
-          追击者透过战争迷雾追捕，逃跑者用无痕与随机进攻技能求生；创建房间邀请好友，浏览器即开即玩。本游戏需要启用
+          追击者透过战争迷雾追捕，双方开局各随机一种攻击技能；逃跑者用无痕与随机进攻技能求生。创建房间邀请好友，浏览器即开即玩。本游戏需要启用
           JavaScript 才能运行。
         </p>
       </div>
@@ -127,7 +127,7 @@
         <span id="aliveCount" class="text-gray-500"></span>
         <span
           id="debuffBadge"
-          class="hidden font-medium px-3 py-0.5 rounded-full border text-sm bg-purple-50 text-purple-600 border-purple-200"
+          class="hidden font-medium px-3 py-0.5 rounded-full border text-sm debuff-badge"
         ></span>
       </div>
       <div id="countdown" class="hidden absolute inset-0 flex flex-col items-center justify-center gap-6 pointer-events-none">
@@ -163,11 +163,11 @@
           class="action-btn hidden min-w-[150px] px-6 py-3 rounded-xl border-2 font-bold text-base shadow-sm transition-all duration-150 flex flex-col items-center gap-0.5 cursor-pointer"
           disabled
         >
-          捕捉<small class="text-[11px] font-normal opacity-70">I</small>
+          捕捉<small class="text-[11px] font-normal opacity-70">P</small>
         </button>
       </div>
       <div id="hint" class="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs text-gray-400">
-        WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 预留
+        WASD / 方向键移动 · I 攻击技能（双方开局随机） · O 技能（无痕 / 众神之父赐我视野） · P 捕捉（追击者）/ 预留（逃跑者）
       </div>
     </div>
 
@@ -183,10 +183,10 @@
         </div>
         <h1 class="text-3xl font-bold">2D 躲猫猫</h1>
         <p class="text-sm text-gray-500 text-center leading-relaxed">
-          追击者迷雾视野 · 逃跑者无痕 + 随机进攻技能 · 实时联机
+          追击者迷雾视野 · 双方开局随机攻击技能 · 逃跑者无痕 · 实时联机
         </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
-          WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 特殊预留
+          WASD / 方向键移动 · I 攻击技能（双方开局随机） · O 技能（无痕 / 众神之父赐我视野） · P 捕捉（追击者）/ 预留（逃跑者）
         </p>
         <label class="flex flex-col gap-1 text-sm text-gray-600 w-full">
           昵称
@@ -242,12 +242,12 @@
             复制邀请链接
           </button>
         </div>
-        <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者（无痕常驻 + 随机进攻技能）</p>
+        <p class="text-sm text-gray-500 text-center">至少 2 人；随机 1 名追击者，其余为逃跑者（双方开局各随机一种攻击技能；逃跑者无痕常驻）</p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
           首位加入者为房主，可踢出成员、开始游戏 · 邀请链接自动填好房间号与昵称
         </p>
         <p class="text-xs text-gray-400 text-center leading-relaxed">
-          WASD / 方向键移动 · I 攻击（追击者捕捉 / 逃跑者进攻技能） · O 技能（无痕 / 众神之父赐我视野） · P 特殊预留
+          WASD / 方向键移动 · I 攻击技能（双方开局随机） · O 技能（无痕 / 众神之父赐我视野） · P 捕捉（追击者）/ 预留（逃跑者）
         </p>
         <button
           id="leaveBtn"

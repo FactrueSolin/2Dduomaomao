@@ -1,8 +1,8 @@
 /**
  * Automated visual inspection: boots server + client, joins a seeker bot and
  * a hider bot into a private room, drives them through the key gameplay
- * moments (including every hider combat skill via DEBUG_ROLES hooks) and
- * saves screenshots to ./screenshots for human review.
+ * moments (including every hider combat skill AND seeker attack skill via
+ * DEBUG_ROLES hooks) and saves screenshots to ./screenshots for human review.
  *
  * Run: pnpm screenshots   (requires: pnpm exec playwright install chromium)
  */
@@ -209,8 +209,12 @@ async function main() {
   const seekerCard = await seeker.evaluate(
     () => document.getElementById('countdownSkill').textContent,
   );
-  if (!seekerCard.includes('众神之父赐我视野')) {
-    throw new Error('seeker countdown card must introduce the renamed vision skill');
+  if (
+    !seekerCard.includes('众神之父赐我视野') ||
+    !seekerCard.includes('（本局随机）') ||
+    !seekerCard.includes('捕捉')
+  ) {
+    throw new Error('seeker countdown card must introduce the vision skill, the drawn attack skill AND capture');
   }
   const hiderCard = await hider.evaluate(
     () => document.getElementById('countdownSkill').textContent,
@@ -364,6 +368,10 @@ async function main() {
     }
   }
   if (!ready) throw new Error('capture key never lit');
+  const captureLabel = await seeker.evaluate(
+    () => document.getElementById('captureBtn').textContent,
+  );
+  if (!captureLabel.includes('P')) throw new Error(`capture must be bound to P: ${captureLabel}`);
   await shot(seeker, '11-seeker-capture-ready.png');
 
   // 11: capture lands; with a single hider the round ends immediately.
@@ -615,6 +623,122 @@ async function main() {
   await shot(hider, '31-hider-bond-after.png');
   await teammate.close();
 
+  // 32-35: seeker attack skills (I slot). DEBUG_ROLES hooks force each skill
+  // deterministically: 黑夜降临 doubles the seeker's speed and darkens every
+  // hider to self + own trail; 君临天下 hard-freezes hiders for 2s.
+  await setCombat(seeker, 'nightfall');
+  const seekerBadge = await seeker.evaluate(
+    () => document.getElementById('roleBadge').textContent,
+  );
+  if (!seekerBadge.includes('追击者 · 黑夜降临')) {
+    throw new Error(`seeker badge must show role + drawn skill name: ${seekerBadge}`);
+  }
+  await seeker.evaluate(() => window.__test.attackSkill());
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.me.attackUntil > s.serverNow;
+    },
+    'nightfall active',
+  );
+  const nightBtn = await seeker.evaluate(
+    () => document.getElementById('attackSkillBtn').textContent,
+  );
+  if (!nightBtn.includes('黑夜降临中…')) {
+    throw new Error(`nightfall button must show the active state: ${nightBtn}`);
+  }
+  await shot(seeker, '32-seeker-nightfall.png');
+  // +100% speed: held movement must integrate well above the base top speed
+  // (try each direction so a nearby wall cannot fake a failure).
+  let nightSpeed = 0;
+  for (const key of ['KeyD', 'KeyA', 'KeyW', 'KeyS']) {
+    await seeker.keyboard.down(key);
+    await sleep(350);
+    const v = await seeker.evaluate(() => window.__test.state().vel);
+    await seeker.keyboard.up(key);
+    nightSpeed = Math.max(nightSpeed, Math.hypot(v.x, v.y));
+    if (nightSpeed > 150) break;
+  }
+  if (nightSpeed <= 150) throw new Error('nightfall did not double the seeker speed');
+  await waitUntil(
+    hider,
+    () => document.getElementById('debuffBadge').textContent.includes('黑夜降临'),
+    'hider nightfall badge',
+  );
+  await shot(hider, '33-hider-nightfall.png');
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.serverNow >= s.me.attackUntil + 200;
+    },
+    'nightfall over',
+  );
+
+  await setCombat(seeker, 'dominion');
+  await seeker.evaluate(() => window.__test.attackSkill());
+  await waitUntil(
+    seeker,
+    () => {
+      const s = window.__test.state();
+      return s.me.attackUntil > s.serverNow;
+    },
+    'dominion active',
+  );
+  const domBtn = await seeker.evaluate(
+    () => document.getElementById('attackSkillBtn').textContent,
+  );
+  if (!domBtn.includes('君临天下中…')) {
+    throw new Error(`dominion button must show the active state: ${domBtn}`);
+  }
+  await shot(seeker, '34-seeker-dominion.png');
+  await waitUntil(
+    hider,
+    () => document.getElementById('debuffBadge').textContent.includes('被禁锢'),
+    'hider frozen badge',
+  );
+  const frozenPos = await hider.evaluate(() => {
+    const s = window.__test.state();
+    return { x: s.me.x, y: s.me.y };
+  });
+  await hider.keyboard.down('KeyD');
+  await sleep(450);
+  const frozen = await hider.evaluate(() => {
+    const s = window.__test.state();
+    return { x: s.me.x, y: s.me.y, vel: s.vel };
+  });
+  await shot(hider, '35-hider-dominion.png');
+  await hider.keyboard.up('KeyD');
+  if (
+    Math.hypot(frozen.x - frozenPos.x, frozen.y - frozenPos.y) > 1 ||
+    Math.hypot(frozen.vel.x, frozen.vel.y) > 0.01
+  ) {
+    throw new Error('dominion did not hard-freeze the hider');
+  }
+  await waitUntil(
+    hider,
+    () => {
+      const s = window.__test.state();
+      const sk = s.players.find((p) => p.role === 'seeker');
+      return s.serverNow >= sk.attackUntil + 200;
+    },
+    'dominion over',
+  );
+  // Movement returns once the freeze window ends.
+  let freed = false;
+  for (const key of ['KeyD', 'KeyA', 'KeyW', 'KeyS']) {
+    await hider.keyboard.down(key);
+    await sleep(350);
+    const v = await hider.evaluate(() => window.__test.state().vel);
+    await hider.keyboard.up(key);
+    if (Math.hypot(v.x, v.y) > 10) {
+      freed = true;
+      break;
+    }
+  }
+  if (!freed) throw new Error('hider still frozen after dominion ended');
+
   // 18-19: create-room flow — the join card offers 创建房间 next to 加入房间;
   // clicking it generates a fresh code and seats the creator as host.
   const creator = await context.newPage();
@@ -647,12 +771,12 @@ async function main() {
   const helpText = await creator.evaluate(
     () => document.getElementById('helpContent').textContent,
   );
-  for (const word of ['无痕', '众神之父赐我视野', '致盲', '加速', '减速', '闪现', '命运共同体', '未命中']) {
+  for (const word of ['无痕', '众神之父赐我视野', '黑夜降临', '君临天下', '致盲', '加速', '减速', '闪现', '命运共同体', '未命中']) {
     if (!helpText.includes(word)) {
       throw new Error(`help page must document ${word}`);
     }
   }
-  await creator.setViewportSize({ width: 1280, height: 2000 });
+  await creator.setViewportSize({ width: 1280, height: 2300 });
   await sleep(200);
   await shot(creator, '20-help.png');
   await creator.setViewportSize({ width: 1280, height: 800 });

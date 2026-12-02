@@ -5,19 +5,25 @@ import {
   WORLD_W,
   WORLD_H,
   COMBAT_SKILLS,
+  SEEKER_ATTACK_SKILLS,
+  attackDefFor,
   dealCombatSkills,
   escapeSkillFor,
   hasLineOfSight,
   blinkLanding,
   bondLanding,
   bondTargetFor,
+  randomSeekerAttackSkill,
+  type AttackSkill,
   type ClientMessage,
   type CombatSkill,
   type GameEvent,
   type PlayerState,
   type RoundResult,
   type RoundState,
+  type SeekerAttackSkill,
   type ServerMessage,
+  type SkillDef,
   type Snapshot,
 } from '@hideseek/shared';
 import type { Bus } from './bus';
@@ -31,8 +37,9 @@ interface Player extends PlayerState {
    * welcome to the owning socket; never broadcast in snapshots. */
   resumeToken: string;
   preferRole?: 'seeker' | 'hider';
-  /** DEBUG_ROLES only: requested combat skill for deterministic screenshots. */
-  preferCombat?: CombatSkill;
+  /** DEBUG_ROLES only: requested attack skill for deterministic screenshots
+   * (interpreted against the player's role catalog at round start). */
+  preferCombat?: AttackSkill;
   /** Server-time ms when the socket dropped (0 while connected). */
   disconnectedAt: number;
 }
@@ -178,7 +185,7 @@ export class Room {
     preferRole?: 'seeker' | 'hider',
     resumeId?: string,
     resumeToken?: string,
-    preferCombat?: CombatSkill,
+    preferCombat?: AttackSkill,
   ): void {
     // Reconnect resume: reattach a dropped player inside the grace window,
     // keeping id/role/position. Allowed mid-round (unlike a fresh join).
@@ -370,8 +377,20 @@ export class Room {
     // Unique draw per round: no two hiders share a combat skill. Debug
     // preferences are honored when still available (screenshot determinism).
     const deals = dealCombatSkills(
-      hiders.map((p) => (this.debugRoles ? (p.preferCombat ?? null) : null)),
+      hiders.map((p) =>
+        this.debugRoles && p.preferCombat && Object.hasOwn(COMBAT_SKILLS, p.preferCombat)
+          ? (p.preferCombat as CombatSkill)
+          : null,
+      ),
     );
+    // The seeker draws ONE attack skill from the seeker pool (debug preference
+    // honored when it names a seeker skill).
+    const seekerDraw: SeekerAttackSkill =
+      this.debugRoles &&
+      seeker.preferCombat &&
+      Object.hasOwn(SEEKER_ATTACK_SKILLS, seeker.preferCombat)
+        ? (seeker.preferCombat as SeekerAttackSkill)
+        : randomSeekerAttackSkill();
     for (const p of players) {
       p.captured = false;
       p.skillUntil = 0;
@@ -384,6 +403,8 @@ export class Room {
       p.dir = 0;
       if (p === seeker) {
         p.role = 'seeker';
+        // O stays 众神之父赐我视野, P stays capture; I gets the drawn skill.
+        p.attackSkill = seekerDraw;
         p.x = SPAWNS.seeker.x;
         p.y = SPAWNS.seeker.y;
       } else {
@@ -440,7 +461,8 @@ export class Room {
    * the seeker (hit = range + LOS from authoritative positions) and teleport
    * landings. Clients render the outcome from the snapshot/event stream.
    *   escape (O): hider 无痕 (always) / seeker 众神之父赐我视野
-   *   attack (I): the hider's drawn combat skill (seeker attack = capture)
+   *   attack (I): EITHER role's drawn attack skill (hider combat skills /
+   *               seeker 黑夜降临·君临天下). Seeker capture is `capture` (P).
    */
   private skill(clientId: string, slot: 'attack' | 'escape'): void {
     const player = this.playerFor(clientId);
@@ -464,8 +486,8 @@ export class Room {
       return;
     }
 
-    if (player.role !== 'hider' || !player.attackSkill) return;
-    const def = COMBAT_SKILLS[player.attackSkill];
+    const def = attackDefFor(player.role, player.attackSkill);
+    if (!def) return;
     if (now < player.attackReadyAt) return;
 
     let hit: boolean | undefined;
@@ -473,6 +495,10 @@ export class Room {
     let bondTargetId: string | undefined;
     switch (def.kind) {
       case 'haste':
+      case 'nightfall':
+      case 'dominion':
+        // Caster/global effect windows: haste speeds the hider, nightfall
+        // speeds the seeker + darkens every hider, dominion freezes hiders.
         player.attackUntil = now + def.durationMs;
         break;
       case 'blind':
@@ -563,13 +589,16 @@ export class Room {
     this.endRound(result);
   }
 
-  /** Screenshot-only hook (DEBUG_ROLES=1): force a hider's combat skill and
-   * reset its cooldown so each skill can be choreographed within one round. */
-  private debugSkill(clientId: string, skill: CombatSkill): void {
+  /** Screenshot-only hook (DEBUG_ROLES=1): force the player's attack skill
+   * (from their role's catalog) and reset its cooldown so each skill can be
+   * choreographed within one round. */
+  private debugSkill(clientId: string, skill: AttackSkill): void {
     if (!this.debugRoles) return;
     const player = this.playerFor(clientId);
-    if (!player || player.role !== 'hider' || this.round.phase !== 'playing') return;
-    if (!COMBAT_SKILLS[skill]) return;
+    if (!player || this.round.phase !== 'playing') return;
+    const catalog: Record<string, SkillDef> =
+      player.role === 'seeker' ? SEEKER_ATTACK_SKILLS : COMBAT_SKILLS;
+    if (!catalog[skill]) return;
     player.attackSkill = skill;
     player.attackUntil = 0;
     player.attackReadyAt = 0;

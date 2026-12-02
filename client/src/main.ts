@@ -1,13 +1,17 @@
 import {
+  CAPTURE_INFO,
   COMBAT_SKILLS,
   FUNCTION_KEYS,
   NOTRAIL_SKILL,
   RULES,
+  SEEKER_ATTACK_SKILLS,
   SEEKER_SKILL,
+  activeSeekerAttack,
+  attackDefFor,
   displayName,
   hasLineOfSight,
   isValidRoomCode,
-  type CombatSkill,
+  type AttackSkill,
   type GameEvent,
   type Role,
 } from '@hideseek/shared';
@@ -26,7 +30,7 @@ declare global {
       attackSkill: () => void;
       drop: (minRetryDelayMs?: number) => void;
       debugEnd: (result: 'seeker_win' | 'hiders_win') => void;
-      debugSkill: (skill: CombatSkill) => void;
+      debugSkill: (skill: AttackSkill) => void;
       los: (ax: number, ay: number, bx: number, by: number) => boolean;
       start: () => void;
       toLobby: () => void;
@@ -236,6 +240,20 @@ net.onEvent = (event: GameEvent) => {
             `${who}发动命运共同体，瞬移到「${event.targetId ? nameOf(event.targetId) : '队友'}」身边`,
           );
           break;
+        case 'nightfall':
+          toast(
+            mine
+              ? `黑夜降临！${SEEKER_ATTACK_SKILLS.nightfall.durationMs / 1000}s 内移速 +${Math.round((RULES.nightfallSpeedMult - 1) * 100)}%，所有逃跑者只能看见自己`
+              : `${who}发动黑夜降临！你只能看见自己和自己的轨迹`,
+          );
+          break;
+        case 'dominion':
+          toast(
+            mine
+              ? `君临天下！所有逃跑者被禁锢 ${SEEKER_ATTACK_SKILLS.dominion.durationMs / 1000}s`
+              : `你被君临天下禁锢了！无法移动 ${SEEKER_ATTACK_SKILLS.dominion.durationMs / 1000}s`,
+          );
+          break;
       }
       break;
     }
@@ -326,7 +344,7 @@ function join(): void {
   joinBtn.textContent = '连接中…';
   joinRoom = room;
   const preferRole = params.get('role') as Role | null;
-  const preferCombat = params.get('skill') as CombatSkill | null;
+  const preferCombat = params.get('skill') as AttackSkill | null;
   const resume = loadSession(room);
   net.connect(room, name, preferRole ?? undefined, preferCombat ?? undefined, resume ?? undefined);
 }
@@ -420,6 +438,7 @@ if (params.get('test') === '1') {
       captureTargetId: game.captureTargetId,
       bondTargetId: game.bondTargetId,
       flashTarget: game.flashTarget,
+      vel: { x: game.vel.x, y: game.vel.y },
       round: net.latest?.round,
       serverNow: net.serverNow(),
       trailOldestAgeMs: (() => {
@@ -502,23 +521,35 @@ function updateHud(): void {
   }
 
   const badge = $('roleBadge');
-  badge.textContent =
-    me.role === 'seeker'
+  const badgeDef = attackDefFor(me.role, me.attackSkill);
+  badge.textContent = badgeDef
+    ? `${me.role === 'seeker' ? '追击者' : '逃跑者'} · ${badgeDef.name}`
+    : me.role === 'seeker'
       ? '追击者'
-      : me.attackSkill
-        ? `逃跑者 · ${COMBAT_SKILLS[me.attackSkill].name}`
-        : '逃跑者';
+      : '逃跑者';
   badge.classList.toggle('badge-seeker', me.role === 'seeker');
   badge.classList.toggle('badge-hider', me.role === 'hider');
 
   const serverNow = net.serverNow();
 
-  // Seeker debuff indicator (blind / slow), visible while the effects run.
+  // Debuff indicators: seeker blind/slow, hider nightfall/dominion. The
+  // nightfall badge flips to the dark style while the darkness window runs.
+  const seekerAttack = activeSeekerAttack(snap.players, serverNow);
   const debuff = $('debuffBadge');
   const blinded = me.role === 'seeker' && me.blindUntil > serverNow;
   const slowed = me.role === 'seeker' && me.slowUntil > serverNow;
-  debuff.classList.toggle('hidden', !blinded && !slowed);
-  debuff.textContent = [blinded ? '被致盲' : '', slowed ? '被减速' : ''].filter(Boolean).join(' · ');
+  const nightfall = me.role === 'hider' && seekerAttack === 'nightfall';
+  const frozen = me.role === 'hider' && seekerAttack === 'dominion';
+  debuff.classList.toggle('hidden', !blinded && !slowed && !nightfall && !frozen);
+  debuff.classList.toggle('badge-nightfall', nightfall);
+  debuff.textContent = [
+    blinded ? '被致盲' : '',
+    slowed ? '被减速' : '',
+    nightfall ? '黑夜降临' : '',
+    frozen ? '被禁锢' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   if (phase === 'playing') {
     // Round clock starts at unlock; during the countdown it stays at full time.
     const remain = Math.max(0, snap.round.endsAt - Math.max(serverNow, snap.round.startsAt));
@@ -532,7 +563,8 @@ function updateHud(): void {
 
   // Start countdown: big number while movement is locked, with a card below
   // introducing THIS player's skills: hiders see 无痕 (O, always) plus their
-  // drawn combat skill (I); seekers see 众神之父赐我视野 (O).
+  // drawn combat skill (I); seekers see 众神之父赐我视野 (O), their drawn
+  // attack skill (I) and 捕捉 (P, always).
   const locked = phase === 'playing' && serverNow < snap.round.startsAt;
   const countdown = $('countdown');
   countdown.classList.toggle('hidden', !locked);
@@ -545,19 +577,20 @@ function updateHud(): void {
     if (card.dataset.key !== cardKey) {
       card.dataset.key = cardKey;
       card.replaceChildren();
-      const rows =
+      const attackDef = attackDefFor(me.role, me.attackSkill);
+      const rows: { slot: string; name: string; summary: string; cooldownMs: number | null; note: string }[] =
         me.role === 'seeker'
-          ? [{ slot: FUNCTION_KEYS.escape.label, def: SEEKER_SKILL, note: '' }]
+          ? [
+              { slot: FUNCTION_KEYS.escape.label, name: SEEKER_SKILL.name, summary: SEEKER_SKILL.summary, cooldownMs: SEEKER_SKILL.cooldownMs, note: '' },
+              ...(attackDef
+                ? [{ slot: FUNCTION_KEYS.attack.label, name: attackDef.name, summary: attackDef.summary, cooldownMs: attackDef.cooldownMs, note: '（本局随机）' }]
+                : []),
+              { slot: FUNCTION_KEYS.special.label, name: CAPTURE_INFO.name, summary: CAPTURE_INFO.summary, cooldownMs: null, note: '（常驻）' },
+            ]
           : [
-              { slot: FUNCTION_KEYS.escape.label, def: NOTRAIL_SKILL, note: '（常驻）' },
-              ...(me.attackSkill
-                ? [
-                    {
-                      slot: FUNCTION_KEYS.attack.label,
-                      def: COMBAT_SKILLS[me.attackSkill],
-                      note: '（本局随机）',
-                    },
-                  ]
+              { slot: FUNCTION_KEYS.escape.label, name: NOTRAIL_SKILL.name, summary: NOTRAIL_SKILL.summary, cooldownMs: NOTRAIL_SKILL.cooldownMs, note: '（常驻）' },
+              ...(attackDef
+                ? [{ slot: FUNCTION_KEYS.attack.label, name: attackDef.name, summary: attackDef.summary, cooldownMs: attackDef.cooldownMs, note: '（本局随机）' }]
                 : []),
             ];
       for (const row of rows) {
@@ -565,25 +598,26 @@ function updateHud(): void {
         wrap.className = 'text-left';
         const title = document.createElement('div');
         title.className = 'font-semibold text-base mb-0.5';
-        title.textContent = `${row.slot} · ${row.def.name}${row.note}`;
+        title.textContent = `${row.slot} · ${row.name}${row.note}`;
         const body = document.createElement('p');
         body.className = 'text-sm text-gray-600 leading-relaxed';
-        body.textContent = `${row.def.summary}。冷却 ${row.def.cooldownMs / 1000}s。`;
+        body.textContent =
+          `${row.summary}。` + (row.cooldownMs != null ? `冷却 ${row.cooldownMs / 1000}s。` : '');
         wrap.append(title, body);
         card.appendChild(wrap);
       }
     }
   }
 
-  // Action buttons: seekers get capture (I) + 众神之父赐我视野 (O); hiders get
-  // their drawn combat skill (I) + 无痕 (O).
+  // Action buttons: seekers get their drawn attack skill (I) + 众神之父赐我视野
+  // (O) + capture (P); hiders get their drawn combat skill (I) + 无痕 (O).
   const active = me.skillUntil > serverNow;
   const cd = Math.max(0, me.skillReadyAt - serverNow);
   const unlocked = serverNow >= snap.round.startsAt;
   skillBtn.classList.toggle('hidden', me.role !== 'hider');
-  attackSkillBtn.classList.toggle('hidden', me.role !== 'hider');
   seekerSkillBtn.classList.toggle('hidden', me.role !== 'seeker');
   captureBtn.classList.toggle('hidden', me.role !== 'seeker');
+  attackSkillBtn.classList.toggle('hidden', false);
   if (me.role === 'seeker') {
     const lit = !!game.captureTargetId && phase === 'playing' && !me.captured;
     captureBtn.disabled = !lit;
@@ -607,25 +641,25 @@ function updateHud(): void {
       : cd > 0
         ? `冷却 ${Math.ceil(cd / 1000)}s`
         : '无痕技能';
-    // I: the drawn combat skill.
-    const def = me.attackSkill ? COMBAT_SKILLS[me.attackSkill] : null;
-    const aActive = me.attackUntil > serverNow;
-    const aCd = Math.max(0, me.attackReadyAt - serverNow);
-    // Bond only lights up with a teammate inside the range (cannot whiff).
-    const bondReady = !def?.needsTeammate || !!game.bondTargetId;
-    attackSkillBtn.disabled =
-      (!aActive && aCd > 0) || me.captured || phase !== 'playing' || !unlocked || !bondReady || !def;
-    attackSkillBtn.classList.toggle('skill-active', aActive);
-    attackSkillBtn.classList.toggle(
-      'skill-ready',
-      !aActive && aCd === 0 && !me.captured && bondReady && unlocked && phase === 'playing' && !!def,
-    );
-    attackSkillBtn.childNodes[0].textContent = aActive
-      ? '加速中…'
-      : aCd > 0
-        ? `冷却 ${Math.ceil(aCd / 1000)}s`
-        : (def?.name ?? '攻击技能');
   }
+  // I: the drawn attack skill, for EITHER role.
+  const def = attackDefFor(me.role, me.attackSkill);
+  const aActive = me.attackUntil > serverNow;
+  const aCd = Math.max(0, me.attackReadyAt - serverNow);
+  // Bond only lights up with a teammate inside the range (cannot whiff).
+  const bondReady = !def?.needsTeammate || !!game.bondTargetId;
+  attackSkillBtn.disabled =
+    (!aActive && aCd > 0) || me.captured || phase !== 'playing' || !unlocked || !bondReady || !def;
+  attackSkillBtn.classList.toggle('skill-active', aActive);
+  attackSkillBtn.classList.toggle(
+    'skill-ready',
+    !aActive && aCd === 0 && !me.captured && bondReady && unlocked && phase === 'playing' && !!def,
+  );
+  attackSkillBtn.childNodes[0].textContent = aActive
+    ? `${def?.name ?? '攻击技能'}中…`
+    : aCd > 0
+      ? `冷却 ${Math.ceil(aCd / 1000)}s`
+      : (def?.name ?? '攻击技能');
 
   if (phase === 'ended') {
     const seekerWin = snap.round.result === 'seeker_win';

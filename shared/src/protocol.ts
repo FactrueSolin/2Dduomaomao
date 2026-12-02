@@ -1,5 +1,5 @@
 import type { Role } from './rules';
-import type { CombatSkill, SkillKind } from './skills';
+import type { AttackSkill, SkillKind } from './skills';
 
 export type Phase = 'lobby' | 'playing' | 'ended';
 export type RoundResult = 'seeker_win' | 'hiders_win';
@@ -20,11 +20,12 @@ export interface PlayerState {
   skillUntil: number;
   /** Server-time ms when the escape-slot skill comes off cooldown. */
   skillReadyAt: number;
-  /** Hider combat skill drawn for the ATTACK slot (I) this round
-   * (null for seekers / between rounds). */
-  attackSkill: CombatSkill | null;
+  /** Attack skill drawn for the ATTACK slot (I) this round, from the role's
+   * pool (hider: COMBAT_SKILLS / seeker: SEEKER_ATTACK_SKILLS; null between
+   * rounds). */
+  attackSkill: AttackSkill | null;
   /** Server-time ms until which the attack-slot effect window is active
-   * (haste; 0 = inactive or instant skill). */
+   * (haste / nightfall / dominion; 0 = inactive or instant skill). */
   attackUntil: number;
   /** Server-time ms when the attack-slot skill comes off cooldown. */
   attackReadyAt: number;
@@ -66,13 +67,14 @@ export type ClientMessage =
        * reloads) so a page refresh keeps the same seat. Never broadcast in
        * snapshots. */
       resumeToken?: string;
-      preferCombat?: CombatSkill;
+      preferCombat?: AttackSkill;
     }
   | { type: 'move'; x: number; y: number; dir: number }
   | { type: 'start' }
   | { type: 'toLobby' }
   /** Fire the skill bound to a semantic slot: escape (O) for both roles,
-   * attack (I) for the hider's drawn combat skill. Seeker attack = capture. */
+   * attack (I) for EITHER role's drawn attack skill. Seeker capture is the
+   * separate `capture` message, fired from the P slot. */
   | { type: 'skill'; slot: 'attack' | 'escape' }
   | { type: 'capture'; targetId: string }
   /** Host-only: remove a member immediately; the member may rejoin afterwards. */
@@ -81,9 +83,9 @@ export type ClientMessage =
   | { type: 'leave' }
   /** DEBUG_ROLES=1 only: settle the round immediately (screenshot script). */
   | { type: 'debug_end'; result: RoundResult }
-  /** DEBUG_ROLES=1 only: force a hider's combat skill and reset its cooldown
-   * (screenshot script choreography). */
-  | { type: 'debug_skill'; skill: CombatSkill };
+  /** DEBUG_ROLES=1 only: force the player's attack skill (role-appropriate
+   * catalog) and reset its cooldown (screenshot script choreography). */
+  | { type: 'debug_skill'; skill: AttackSkill };
 
 export type GameEvent =
   | {

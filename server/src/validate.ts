@@ -1,7 +1,8 @@
 import {
   COMBAT_SKILLS,
+  SEEKER_ATTACK_SKILLS,
+  type AttackSkill,
   type ClientMessage,
-  type CombatSkill,
   type Role,
 } from '@hideseek/shared';
 
@@ -19,8 +20,8 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 const isFiniteNumber = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v);
 const isRole = (v: unknown): v is Role => v === 'seeker' || v === 'hider';
-const isCombatSkill = (v: unknown): v is CombatSkill =>
-  isString(v) && Object.hasOwn(COMBAT_SKILLS, v);
+const isAttackSkill = (v: unknown): v is AttackSkill =>
+  isString(v) && (Object.hasOwn(COMBAT_SKILLS, v) || Object.hasOwn(SEEKER_ATTACK_SKILLS, v));
 
 export function validateClientMessage(msg: unknown): ClientMessage | null {
   if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return null;
@@ -42,7 +43,7 @@ export function validateClientMessage(msg: unknown): ClientMessage | null {
         join.resumeToken = m.resumeToken;
       }
       if (m.preferCombat !== undefined) {
-        if (!isCombatSkill(m.preferCombat)) return null;
+        if (!isAttackSkill(m.preferCombat)) return null;
         join.preferCombat = m.preferCombat;
       }
       return join;
@@ -67,7 +68,7 @@ export function validateClientMessage(msg: unknown): ClientMessage | null {
     case 'debug_skill':
       // String-only on purpose (no catalog lookup): see file header.
       if (!isString(m.skill)) return null;
-      return { type: 'debug_skill', skill: m.skill as CombatSkill };
+      return { type: 'debug_skill', skill: m.skill as AttackSkill };
     case 'start':
       return { type: 'start' };
     case 'toLobby':

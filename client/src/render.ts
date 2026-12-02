@@ -1,18 +1,20 @@
 import {
   COLS,
   ROWS,
-  COMBAT_SKILLS,
   RULES,
   ROOM_LABELS,
   TILE,
   WORLD_H,
   WORLD_W,
+  activeSeekerAttack,
+  attackDefFor,
   displayName,
   hasLineOfSight,
   isWallTile,
   isMaintTile,
   raycastWall,
   seekerVisionAt,
+  type TrailPoint,
 } from '@hideseek/shared';
 import type { Game } from './game';
 import type { Net } from './net';
@@ -46,7 +48,10 @@ const COLORS = {
  * eagle-eye skill zooms the seeker's camera out (map appears smaller) AND
  * clears every fog layer in sync, then restores both. Hiders and their trails
  * are culled wherever the seeker has no line of sight, and fade back in as
- * eagle-eye clears the fog. Everything is client-side.
+ * eagle-eye clears the fog. During the seeker's 黑夜降临, every hider instead
+ * sees ONLY themselves and their own trail under their own deep wall-occlusion
+ * fog (color darkened by RULES.nightfallFogDarken); the seeker, other hiders
+ * and the seeker's visibility polygon are all hidden. Everything is client-side.
  */
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -142,6 +147,13 @@ export class Renderer {
     ctx.drawImage(this.mapLayer, 0, 0);
 
     const playing = snap.round.phase === 'playing';
+    // 黑夜降临 (hider side): the seeker's attack window replaces the hider's
+    // seeker-polygon thin fog with their OWN deep fog and hides every other
+    // entity — only self + own trail remain visible.
+    const nightfall =
+      me?.role === 'hider' &&
+      playing &&
+      activeSeekerAttack(snap.players, serverNow) === 'nightfall';
 
     // Hider entities (players + trails) are invisible inside the seeker's fog:
     // only a clear wall-occlusion line of sight reveals them. Eagle-eye clears
@@ -164,6 +176,9 @@ export class Renderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const p of snap.players) {
+      // During nightfall every trail but your own is hidden; your own is
+      // re-drawn AFTER the deep fog so it stays fully readable.
+      if (nightfall) continue;
       const buffer = game.trails.get(p.id);
       if (!buffer) continue;
       const points = buffer.getPoints(now);
@@ -172,19 +187,7 @@ export class Renderer {
       // fully occluded segments fade with the eagle-eye reveal instead.
       const vis = cullHiders ? points.map((pt) => sees(pt)) : null;
       const color = p.id === net.playerId ? COLORS.trailSelf : COLORS.trailOther;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 5 * inv;
-      for (let i = 1; i < points.length; i++) {
-        if (points[i].gap) continue; // never bridge a no-trail suppression gap
-        const factor = !vis || vis[i - 1] || vis[i] ? 1 : reveal;
-        if (factor <= 0.01) continue; // fog-hidden: skip the stroke entirely
-        const age = now - points[i].t;
-        ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8 * factor;
-        ctx.beginPath();
-        ctx.moveTo(points[i - 1].x, points[i - 1].y);
-        ctx.lineTo(points[i].x, points[i].y);
-        ctx.stroke();
-      }
+      this.strokeTrail(points, vis, reveal, inv, now, color);
     }
     ctx.globalAlpha = 1;
 
@@ -193,8 +196,8 @@ export class Renderer {
     // teammate is inside (the skill cannot whiff).
     const unlocked = serverNow >= snap.round.startsAt;
     if (me?.role === 'hider' && playing && !me.captured && unlocked && me.attackSkill) {
-      const def = COMBAT_SKILLS[me.attackSkill];
-      if (def.showRange && def.rangePx && serverNow >= me.attackReadyAt) {
+      const def = attackDefFor(me.role, me.attackSkill);
+      if (def?.showRange && def.rangePx && serverNow >= me.attackReadyAt) {
         const lit = !def.needsTeammate || !!game.bondTargetId;
         ctx.strokeStyle = lit ? 'rgba(16,185,129,0.55)' : 'rgba(148,163,184,0.5)';
         ctx.lineWidth = 2 * inv;
@@ -236,6 +239,8 @@ export class Renderer {
 
     // --- players --------------------------------------------------------------
     for (const p of snap.players) {
+      // Nightfall hides the seeker and every other hider from this hider.
+      if (nightfall && p.id !== net.playerId) continue;
       const v = game.viewOf(p);
       const r = drawR;
       let alpha = p.connected ? 1 : 0.45; // dropped players render ghosted
@@ -316,18 +321,62 @@ export class Renderer {
     // --- thin fog (hider): the seeker's exact blind spots, lightly hazed -----
     // Same unlimited wall-occlusion polygon as the seeker's own fog at a thin
     // alpha, scaled by the same eagle-eye fog factor so it clears in sync.
+    // During 黑夜降临 the seeker's polygon is NOT shown (the hider must not see
+    // the seeker's vision range): the hider gets their own deep fog instead,
+    // with the fog color darkened by RULES.nightfallFogDarken.
     if (me?.role === 'hider' && playing) {
-      const seeker = snap.players.find((p) => p.role === 'seeker');
-      if (seeker) {
-        const v = seekerVisionAt(seeker.skillUntil, seeker.blindUntil, serverNow);
-        const alpha = RULES.hiderThinFogAlpha * v.fogFactor;
-        if (alpha > 0.01) {
-          const sv = game.viewOf(seeker);
-          this.drawFog(sv.x, sv.y, vp, alpha, v.visionRadius);
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(this.fog, 0, 0);
+      if (nightfall) {
+        this.drawFog(game.local.x, game.local.y, vp, RULES.fogAlpha, null, RULES.nightfallFogDarken);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(this.fog, 0, 0);
+        // Own trail on top of the deep fog: you always see your own trail.
+        const buffer = game.trails.get(net.playerId);
+        if (buffer) {
+          ctx.setTransform(vp.scale, 0, 0, vp.scale, vp.ox, vp.oy);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          this.strokeTrail(buffer.getPoints(now), null, 1, inv, now, COLORS.trailSelf);
+          ctx.globalAlpha = 1;
+        }
+      } else {
+        const seeker = snap.players.find((p) => p.role === 'seeker');
+        if (seeker) {
+          const v = seekerVisionAt(seeker.skillUntil, seeker.blindUntil, serverNow);
+          const alpha = RULES.hiderThinFogAlpha * v.fogFactor;
+          if (alpha > 0.01) {
+            const sv = game.viewOf(seeker);
+            this.drawFog(sv.x, sv.y, vp, alpha, v.visionRadius);
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.drawImage(this.fog, 0, 0);
+          }
         }
       }
+    }
+  }
+
+  /** One trail polyline: age fade × fog reveal, never bridging suppression
+   * gaps. `vis` carries per-point seeker LOS when the seeker culls entities. */
+  private strokeTrail(
+    points: TrailPoint[],
+    vis: boolean[] | null,
+    reveal: number,
+    inv: number,
+    now: number,
+    color: string,
+  ): void {
+    const ctx = this.ctx;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 5 * inv;
+    for (let i = 1; i < points.length; i++) {
+      if (points[i].gap) continue; // never bridge a no-trail suppression gap
+      const factor = !vis || vis[i - 1] || vis[i] ? 1 : reveal;
+      if (factor <= 0.01) continue; // fog-hidden: skip the stroke entirely
+      const age = now - points[i].t;
+      ctx.globalAlpha = Math.max(0, 1 - age / RULES.trailDurationMs) * 0.8 * factor;
+      ctx.beginPath();
+      ctx.moveTo(points[i - 1].x, points[i - 1].y);
+      ctx.lineTo(points[i].x, points[i].y);
+      ctx.stroke();
     }
   }
 
@@ -335,7 +384,9 @@ export class Renderer {
    * Fog = dark overlay with a visibility-polygon hole. Rays are cast against
    * the wall grid out to the map diagonal (no radius cap), so vision stops only
    * at walls — a clear line is visible at any distance. A non-null radius
-   * (blind debuff) additionally caps every ray to the capture circle.
+   * (blind debuff) additionally caps every ray to the capture circle. `darken`
+   * scales the fog COLOR's RGB channels by (1 - darken) — 黑夜降临 deepens the
+   * hider-side fog color by RULES.nightfallFogDarken.
    */
   private drawFog(
     px: number,
@@ -343,6 +394,7 @@ export class Renderer {
     vp: Viewport,
     alpha: number,
     radius: number | null = null,
+    darken = 0,
   ): void {
     const ctx = this.fogCtx;
     const cw = this.fog.width;
@@ -350,7 +402,8 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, cw, ch);
-    ctx.fillStyle = `rgba(15,23,42,${alpha})`;
+    const chan = (c: number) => Math.round(c * (1 - darken));
+    ctx.fillStyle = `rgba(${chan(15)},${chan(23)},${chan(42)},${alpha})`;
     ctx.fillRect(0, 0, cw, ch);
 
     const maxDist = Math.hypot(WORLD_W, WORLD_H);

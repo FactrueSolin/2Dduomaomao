@@ -22,11 +22,11 @@ describe('function-key slots (I/O/P architectural reservation)', () => {
     }
   });
 
-  it('seeker: I captures, O skills, P reserved', () => {
-    expect(ROLE_ABILITIES.seeker).toEqual({ attack: 'capture', escape: 'escapeSkill', special: null });
-    expect(abilityFor('seeker', 'KeyI')).toBe('capture');
+  it('seeker: I fires the drawn attack skill, O the vision skill, P captures', () => {
+    expect(ROLE_ABILITIES.seeker).toEqual({ attack: 'attackSkill', escape: 'escapeSkill', special: 'capture' });
+    expect(abilityFor('seeker', 'KeyI')).toBe('attackSkill');
     expect(abilityFor('seeker', 'KeyO')).toBe('escapeSkill');
-    expect(abilityFor('seeker', 'KeyP')).toBeNull();
+    expect(abilityFor('seeker', 'KeyP')).toBe('capture');
   });
 
   it('hider: I fires the drawn combat skill, O the always-on no-trail, P reserved', () => {

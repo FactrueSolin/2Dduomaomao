@@ -386,7 +386,7 @@ function skillEvents(outputs: RoomOutput[]): GameEvent[] {
 }
 
 describe('hider combat skill draw', () => {
-  it('assigns every hider a random combat skill at round start; the seeker has none', () => {
+  it('assigns every hider a random combat skill and the seeker a random seeker attack skill', () => {
     const { send, lastSnapshot } = setup();
     send('c', { type: 'join', name: 'C', preferRole: 'hider' });
     send('a', { type: 'start' });
@@ -396,7 +396,9 @@ describe('hider combat skill draw', () => {
     for (const p of snap.players.filter((p) => p.role === 'hider')) {
       expect(valid).toContain(p.attackSkill);
     }
-    expect(snap.players.find((p) => p.role === 'seeker')!.attackSkill).toBeNull();
+    expect(['nightfall', 'dominion']).toContain(
+      snap.players.find((p) => p.role === 'seeker')!.attackSkill,
+    );
   });
 
   it('never deals the same combat skill twice in one round (full room)', () => {
@@ -443,6 +445,66 @@ describe('hider combat skill draw', () => {
     const hider = lastSnapshot()!.players.find((p) => p.id === 'b')!;
     expect(hider.skillUntil - Date.now()).toBe(RULES.hiderSkillDurationMs - 100);
     expect(hider.attackReadyAt - Date.now()).toBe(RULES.hiderCombatCooldownMs - 100);
+  });
+});
+
+describe('seeker attack skill arbitration', () => {
+  it('honors a seeker preferCombat in debug mode; a hider cannot take a seeker skill', () => {
+    const { send, lastSnapshot } = setup();
+    send('a', { type: 'leave' });
+    send('b', { type: 'leave' });
+    vi.advanceTimersByTime(100);
+    send('a2', { type: 'join', name: 'A', preferRole: 'seeker', preferCombat: 'nightfall' });
+    send('b2', { type: 'join', name: 'B', preferRole: 'hider' });
+    vi.advanceTimersByTime(100);
+    send('a2', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'a2')!.attackSkill).toBe('nightfall');
+    // debug_skill is role-scoped: a hider asking for a seeker skill is ignored.
+    send('b2', { type: 'debug_skill', skill: 'nightfall' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b2')!.attackSkill).not.toBe('nightfall');
+  });
+
+  it('nightfall opens a 5s window with a 45s cooldown and broadcasts the event', () => {
+    const { send, lastSnapshot, outputs } = setup();
+    startedRound(send, lastSnapshot);
+    send('a', { type: 'debug_skill', skill: 'nightfall' });
+    send('a', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const seeker = lastSnapshot()!.players.find((p) => p.id === 'a')!;
+    expect(seeker.attackUntil - Date.now()).toBe(RULES.nightfallDurationMs - 100);
+    expect(seeker.attackReadyAt - Date.now()).toBe(RULES.seekerAttackCooldownMs - 100);
+    const ev = skillEvents(outputs).find((e) => e.type === 'skill' && e.kind === 'nightfall');
+    expect(ev && ev.type === 'skill' ? ev.playerId : undefined).toBe('a');
+    // Cooldown blocks a second cast.
+    send('a', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'a')!.attackUntil).toBe(seeker.attackUntil);
+  });
+
+  it('dominion opens a 2s freeze window; the escape slot stays independent', () => {
+    const { send, lastSnapshot } = setup();
+    startedRound(send, lastSnapshot);
+    send('a', { type: 'debug_skill', skill: 'dominion' });
+    send('a', { type: 'skill', slot: 'attack' });
+    send('a', { type: 'skill', slot: 'escape' }); // eagle-eye still fires
+    vi.advanceTimersByTime(100);
+    const seeker = lastSnapshot()!.players.find((p) => p.id === 'a')!;
+    expect(seeker.attackUntil - Date.now()).toBe(RULES.dominionDurationMs - 100);
+    expect(seeker.skillUntil - Date.now()).toBe(RULES.seekerSkillDurationMs - 100);
+  });
+
+  it('rejects seeker attack casts during the start countdown', () => {
+    const { send, lastSnapshot } = setup();
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    send('a', { type: 'debug_skill', skill: 'nightfall' });
+    send('a', { type: 'skill', slot: 'attack' });
+    vi.advanceTimersByTime(100);
+    const seeker = lastSnapshot()!.players.find((p) => p.id === 'a')!;
+    expect(seeker.attackUntil).toBe(0);
+    expect(seeker.attackReadyAt).toBe(0);
   });
 });
 

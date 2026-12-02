@@ -36,6 +36,13 @@ body {
   .badge-hider {
     @apply bg-emerald-50 text-emerald-600 border-emerald-200;
   }
+  /* Top-bar debuff badge: purple for blind/slow/dominion, dark for nightfall. */
+  .debuff-badge {
+    @apply bg-purple-50 text-purple-600 border-purple-200;
+  }
+  .debuff-badge.badge-nightfall {
+    @apply bg-slate-900 text-white border-slate-700;
+  }
   .capture-lit {
     @apply bg-red-500 border-red-300 text-white opacity-100;
     box-shadow: 0 0 24px rgb(239 68 68 / 0.55);

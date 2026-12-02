@@ -1,6 +1,6 @@
 import type {
+  AttackSkill,
   ClientMessage,
-  CombatSkill,
   GameEvent,
   Role,
   ServerMessage,
@@ -38,7 +38,7 @@ export class Net {
   private pendingRoom = '';
   private name = '';
   private preferRole?: Role;
-  private preferCombat?: CombatSkill;
+  private preferCombat?: AttackSkill;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
   /** True once a request can never succeed by retrying (server fatal error or
@@ -59,7 +59,7 @@ export class Net {
     room: string,
     name: string,
     preferRole?: Role,
-    preferCombat?: CombatSkill,
+    preferCombat?: AttackSkill,
     resume?: { playerId: string; token: string },
   ): void {
     // Tear down any previous socket first: its handlers must not fire into
