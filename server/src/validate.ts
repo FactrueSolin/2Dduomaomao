@@ -46,6 +46,13 @@ export function validateClientMessage(msg: unknown): ClientMessage | null {
         if (!isAttackSkill(m.preferCombat)) return null;
         join.preferCombat = m.preferCombat;
       }
+      if (m.preferSpawn !== undefined) {
+        const p = m.preferSpawn;
+        if (typeof p !== 'object' || p === null) return null;
+        const { x, y } = p as Record<string, unknown>;
+        if (!isFiniteNumber(x) || !isFiniteNumber(y)) return null;
+        join.preferSpawn = { x, y };
+      }
       return join;
     }
     case 'move':

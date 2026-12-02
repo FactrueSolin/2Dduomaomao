@@ -4,6 +4,10 @@
  * Calibrated for the Saltern map scale (TILE = 20px): speeds/distances keep the
  * same tile-relative feel as the original 40px-tile prototype.
  */
+/** Max distance at which the capture key lights up / capture succeeds, px.
+ * Named so derived rules (spawn separation) reference one source of truth. */
+const CAPTURE_DISTANCE = 30;
+
 export const RULES = {
   /** Hider base movement speed, px/s (4.5 tiles/s). */
   hiderSpeed: 90,
@@ -14,7 +18,7 @@ export const RULES = {
   /** Exponential velocity decay per second when no input (friction). */
   frictionPerSec: 8,
   /** Max distance at which the capture key lights up / capture succeeds, px. */
-  captureDistance: 30,
+  captureDistance: CAPTURE_DISTANCE,
   /** Trails keep only the most recent this-many ms of movement (fixed window). */
   trailDurationMs: 15000,
   /** Hider no-trail skill: length of the suppression window. */
@@ -61,8 +65,10 @@ export const RULES = {
   /** Hider thin-fog opacity outside the seeker's visibility polygon (map stays
    * readable); multiplied by the vision ramp so eagle-eye clears it too. */
   hiderThinFogAlpha: 0.4,
-  /** Guaranteed minimum seeker/hider spawn distance, px (30 tiles). */
-  minSpawnDistancePx: 600,
+  /** Guaranteed minimum seeker↔hider spawn separation, px: 10× the capture
+   * range. Hider↔hider distance is unconstrained. Spawns are drawn randomly
+   * each round under this rule (shared/src/spawn.ts). */
+  minSpawnDistancePx: CAPTURE_DISTANCE * 10,
   /** A dropped socket keeps its seat (role/position) this long for reconnect. */
   reconnectGraceMs: 30000,
   /** Round length; hiders win when it expires with any hider free. */

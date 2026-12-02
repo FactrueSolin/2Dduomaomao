@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
   RULES,
-  SPAWNS,
   WORLD_W,
   WORLD_H,
   COMBAT_SKILLS,
@@ -14,11 +13,15 @@ import {
   bondLanding,
   bondTargetFor,
   randomSeekerAttackSkill,
+  circleHitsWall,
+  drawSpawns,
+  randomFloorPoint,
   type AttackSkill,
   type ClientMessage,
   type CombatSkill,
   type GameEvent,
   type PlayerState,
+  type Point,
   type RoundResult,
   type RoundState,
   type SeekerAttackSkill,
@@ -40,6 +43,8 @@ interface Player extends PlayerState {
   /** DEBUG_ROLES only: requested attack skill for deterministic screenshots
    * (interpreted against the player's role catalog at round start). */
   preferCombat?: AttackSkill;
+  /** DEBUG_ROLES only: requested spawn point, honored at round start. */
+  preferSpawn?: Point;
   /** Server-time ms when the socket dropped (0 while connected). */
   disconnectedAt: number;
 }
@@ -142,6 +147,7 @@ export class Room {
           msg.resumeId,
           msg.resumeToken,
           msg.preferCombat,
+          msg.preferSpawn,
         );
       case 'disconnect':
         return this.disconnect(clientId);
@@ -186,6 +192,7 @@ export class Room {
     resumeId?: string,
     resumeToken?: string,
     preferCombat?: AttackSkill,
+    preferSpawn?: Point,
   ): void {
     // Reconnect resume: reattach a dropped player inside the grace window,
     // keeping id/role/position. Allowed mid-round (unlike a fresh join).
@@ -240,13 +247,15 @@ export class Room {
     }
     const name = (rawName || '').trim().slice(0, 16) || `玩家${this.players.size + 1}`;
     const token = randomUUID();
+    // Lobby placeholder seat: any walkable point; the round start rerolls it.
+    const seat = randomFloorPoint();
     const player: Player = {
       id: clientId,
       resumeToken: token,
       name,
       role: 'hider',
-      x: SPAWNS.seeker.x,
-      y: SPAWNS.seeker.y,
+      x: seat.x,
+      y: seat.y,
       dir: 0,
       captured: false,
       connected: true,
@@ -260,6 +269,7 @@ export class Room {
       disconnectedAt: 0,
       preferRole: this.debugRoles ? preferRole : undefined,
       preferCombat: this.debugRoles ? preferCombat : undefined,
+      preferSpawn: this.debugRoles ? preferSpawn : undefined,
     };
     this.players.set(clientId, player);
     this.sockets.set(clientId, clientId);
@@ -365,15 +375,11 @@ export class Room {
     // Debug mode (screenshots) honors requested roles; otherwise pick randomly.
     let seeker = players.find((p) => p.preferRole === 'seeker');
     if (!seeker) seeker = players[Math.floor(Math.random() * players.length)];
-    // Farthest-first assignment makes the seeker/hider spawn distance an
-    // enforced invariant (RULES.minSpawnDistancePx), not importer luck.
-    const hiderSpawns = [...SPAWNS.hiders].sort(
-      (a, b) =>
-        Math.hypot(b.x - SPAWNS.seeker.x, b.y - SPAWNS.seeker.y) -
-        Math.hypot(a.x - SPAWNS.seeker.x, a.y - SPAWNS.seeker.y),
-    );
-    let hiderIndex = 0;
     const hiders = players.filter((p) => p !== seeker);
+    // Fresh random draw every round: seeker AND hiders appear at unpredictable
+    // walkable tiles; every hider > RULES.minSpawnDistancePx (10× capture
+    // range) from the seeker. Hider↔hider distance is unconstrained.
+    const spawns = drawSpawns(hiders.length);
     // Unique draw per round: no two hiders share a combat skill. Debug
     // preferences are honored when still available (screenshot determinism).
     const deals = dealCombatSkills(
@@ -405,15 +411,24 @@ export class Room {
         p.role = 'seeker';
         // O stays 众神之父赐我视野, P stays capture; I gets the drawn skill.
         p.attackSkill = seekerDraw;
-        p.x = SPAWNS.seeker.x;
-        p.y = SPAWNS.seeker.y;
+        p.x = spawns.seeker.x;
+        p.y = spawns.seeker.y;
       } else {
         p.role = 'hider';
         // Every hider keeps 无痕 on O; the ATTACK slot gets its dealt skill.
         p.attackSkill = deals[hiders.indexOf(p)];
-        const spawn = hiderSpawns[hiderIndex++ % hiderSpawns.length];
+        const spawn = spawns.hiders[hiders.indexOf(p)];
         p.x = spawn.x;
         p.y = spawn.y;
+      }
+      // DEBUG_ROLES: a requested spawn pins this seat for deterministic
+      // debugging (screenshot camera positions). Only walkable points are
+      // honored (out-of-bounds reads as wall); anything else keeps the draw.
+      // Pins intentionally bypass the distance rule — fixtures own their layout.
+      const pin = p.preferSpawn;
+      if (pin && !circleHitsWall(pin.x, pin.y, RULES.playerRadius)) {
+        p.x = pin.x;
+        p.y = pin.y;
       }
     }
     const startsAt = Date.now() + RULES.startCountdownMs;

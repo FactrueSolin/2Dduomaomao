@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const OUT = 'screenshots';
@@ -81,21 +82,40 @@ async function shot(page, file) {
   console.log(`saved ${OUT}/${file}`);
 }
 
+// 8080 is the default server port, but another local app (e.g. a torrent
+// client's Web UI) may own it. Probe for a free port and pass it to BOTH the
+// server (PORT) and the client (VITE_SERVER_PORT) so the suite runs regardless.
+async function pickPort(start) {
+  for (let port = start; port < start + 20; port++) {
+    const free = await new Promise((resolve) => {
+      const srv = createServer();
+      srv.once('error', () => resolve(false));
+      srv.once('listening', () => srv.close(() => resolve(true)));
+      srv.listen(port);
+    });
+    if (free) return port;
+  }
+  throw new Error(`no free server port near ${start}`);
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
 
   const nonce = randomUUID();
+  const port = await pickPort(Number(process.env.PORT ?? 8080));
+  console.log(`server port: ${port}`);
   const serverChild = boot('server', ['--import', 'tsx', 'server/src/main.ts'], {
-    env: { ...process.env, DEBUG_ROLES: '1', PORT: '8080', HEALTH_NONCE: nonce },
+    env: { ...process.env, DEBUG_ROLES: '1', PORT: String(port), HEALTH_NONCE: nonce },
   });
   const clientChild = boot('client', ['node_modules/vite/bin/vite.js', '--port', '5173', '--strictPort'], {
     cwd: 'client',
+    env: { ...process.env, VITE_SERVER_PORT: String(port) },
   });
-  await waitForHttp('http://localhost:8080/health', serverChild, { nonce });
+  await waitForHttp(`http://localhost:${port}/health`, serverChild, { nonce });
   await waitForHttp('http://localhost:5173/', clientChild);
 
   // Full-map debug render straight from the server.
-  const mapRes = await fetch('http://localhost:8080/debug/map.png');
+  const mapRes = await fetch(`http://localhost:${port}/debug/map.png`);
   await writeFile(`${OUT}/00-map-debug.png`, Buffer.from(await mapRes.arrayBuffer()));
   console.log(`saved ${OUT}/00-map-debug.png`);
 
@@ -105,10 +125,16 @@ async function main() {
   browser = await chromium.launch(channel ? { channel } : {});
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const base = 'http://localhost:5173/';
+  // DEBUG_ROLES spawn pins (join.preferSpawn via `spawn=x,y`): the historical
+  // fixed-spawn tiles, kept as deterministic camera positions for the visual
+  // contract while live rounds draw their spawns randomly.
+  const PIN_SEEKER = { x: 1410, y: 890 };
+  const PIN_HIDER = { x: 190, y: 750 };
+  const PIN_MATE = { x: 2570, y: 1010 };
   const seeker = await context.newPage();
   const hider = await context.newPage();
-  await seeker.goto(`${base}?room=shot&name=追击者Bot&role=seeker&auto=1&test=1`);
-  await hider.goto(`${base}?room=shot&name=逃跑者Bot&role=hider&auto=1&test=1`);
+  await seeker.goto(`${base}?room=shot&name=追击者Bot&role=seeker&auto=1&test=1&spawn=${PIN_SEEKER.x},${PIN_SEEKER.y}`);
+  await hider.goto(`${base}?room=shot&name=逃跑者Bot&role=hider&auto=1&test=1&spawn=${PIN_HIDER.x},${PIN_HIDER.y}`);
 
   const joined = () => !!window.__test && !!window.__test.state().playerId;
   await waitUntil(seeker, joined, 'seeker joined');
@@ -224,6 +250,15 @@ async function main() {
   }
   const seekerSpawn = opening.players.find((p) => p.role === 'seeker');
   const hiderSpawn = opening.players.find((p) => p.role === 'hider');
+  // The debug spawn pins must be honored server-side (preferSpawn).
+  for (const [p, pin, label] of [
+    [seekerSpawn, PIN_SEEKER, 'seeker'],
+    [hiderSpawn, PIN_HIDER, 'hider'],
+  ]) {
+    if (Math.hypot(p.x - pin.x, p.y - pin.y) > 1) {
+      throw new Error(`debug spawn pin not honored (${label})`);
+    }
+  }
   // Lock check teleports the SEEKER (seekers leave no trail, so no stub
   // appears in the hider's view); server must reject the position report.
   await teleport(seeker, seekerSpawn.x + 80, seekerSpawn.y, 250);
@@ -435,7 +470,7 @@ async function main() {
   // 21-31: hider combat skills (I slot). A teammate bot joins so bond has a
   // target; DEBUG_ROLES hooks force each skill deterministically.
   const teammate = await context.newPage();
-  await teammate.goto(`${base}?room=shot&name=队友Bot&role=hider&auto=1&test=1`);
+  await teammate.goto(`${base}?room=shot&name=队友Bot&role=hider&auto=1&test=1&spawn=${PIN_MATE.x},${PIN_MATE.y}`);
   await waitUntil(teammate, joined, 'teammate joined');
   await waitUntil(seeker, () => window.__test.state().players.length === 3, 'host sees teammate');
   await seeker.evaluate(() => window.__test.start());

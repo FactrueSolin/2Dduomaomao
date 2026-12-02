@@ -3,8 +3,8 @@ import {
   COLS,
   ROWS,
   RULES,
-  SPAWNS,
   TILE,
+  WORLD_W,
   circleHitsWall,
   isWallTile,
   type GameEvent,
@@ -59,16 +59,19 @@ describe('round start countdown', () => {
     expect(snap.round.endsAt - snap.round.startsAt).toBe(RULES.roundDurationMs);
 
     // Movement reports during the countdown are rejected server-side.
-    const spawn = SPAWNS.hiders[0];
-    send('b', { type: 'move', x: spawn.x + 80, y: spawn.y, dir: 0 });
+    // Spawns are random now: read the actual seat from the snapshot and offset
+    // toward the map interior so the target stays in world bounds.
+    const b0 = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    const dx = b0.x < WORLD_W / 2 ? 80 : -80;
+    send('b', { type: 'move', x: b0.x + dx, y: b0.y, dir: 0 });
     vi.advanceTimersByTime(100);
-    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.x).toBe(spawn.x);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.x).toBe(b0.x);
 
     // After the countdown the same report is accepted.
     vi.setSystemTime(snap.round.startsAt + 1);
-    send('b', { type: 'move', x: spawn.x + 80, y: spawn.y, dir: 0 });
+    send('b', { type: 'move', x: b0.x + dx, y: b0.y, dir: 0 });
     vi.advanceTimersByTime(100);
-    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.x).toBe(spawn.x + 80);
+    expect(lastSnapshot()!.players.find((p) => p.id === 'b')!.x).toBe(b0.x + dx);
   });
 
   it('grants the seeker the vision skill with a cooldown', () => {
@@ -118,8 +121,9 @@ describe('round start countdown', () => {
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
     vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
-    const spawn = SPAWNS.hiders[0];
-    send('a', { type: 'move', x: spawn.x + 20, y: spawn.y, dir: 0 });
+    const b0 = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    const dx = b0.x < WORLD_W - 40 ? 20 : -20;
+    send('a', { type: 'move', x: b0.x + dx, y: b0.y, dir: 0 });
     send('a', { type: 'capture', targetId: 'b' });
     vi.advanceTimersByTime(100);
     const snap = lastSnapshot()!;
@@ -135,8 +139,9 @@ describe('reconnect grace window', () => {
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
     vi.setSystemTime(lastSnapshot()!.round.startsAt + 1);
-    const spawn = SPAWNS.hiders[0];
-    send('b', { type: 'move', x: spawn.x + 40, y: spawn.y, dir: 0 });
+    const b0 = lastSnapshot()!.players.find((p) => p.id === 'b')!;
+    const dx = b0.x < WORLD_W / 2 ? 40 : -40;
+    send('b', { type: 'move', x: b0.x + dx, y: b0.y, dir: 0 });
     vi.advanceTimersByTime(100);
     const pos = lastSnapshot()!.players.find((p) => p.id === 'b')!;
 
@@ -178,23 +183,72 @@ describe('reconnect grace window', () => {
   });
 });
 
-describe('spawn distance invariant', () => {
-  it('seats every hider at least minSpawnDistancePx from the seeker', () => {
+describe('random spawn draw', () => {
+  it('seats a full room on walkable floor, every hider > minSpawnDistancePx from the seeker', () => {
     const { send, lastSnapshot } = setup();
     for (const id of ['c', 'd', 'e', 'f']) {
       send(id, { type: 'join', name: id.toUpperCase(), preferRole: 'hider' });
     }
     send('a', { type: 'start' });
     vi.advanceTimersByTime(100);
-    const snap = lastSnapshot()!;
-    const seeker = snap.players.find((p) => p.role === 'seeker')!;
-    const hiders = snap.players.filter((p) => p.role === 'hider');
-    expect(hiders).toHaveLength(5);
-    for (const h of hiders) {
-      expect(Math.hypot(h.x - seeker.x, h.y - seeker.y)).toBeGreaterThanOrEqual(
+    const players = lastSnapshot()!.players;
+    expect(players).toHaveLength(6);
+    for (const p of players) {
+      expect(circleHitsWall(p.x, p.y, RULES.playerRadius)).toBe(false);
+    }
+    // The rule is seeker↔hider only (10× capture range); hider↔hider is free.
+    const seeker = players.find((p) => p.role === 'seeker')!;
+    for (const h of players.filter((p) => p.role === 'hider')) {
+      expect(Math.hypot(h.x - seeker.x, h.y - seeker.y)).toBeGreaterThan(
         RULES.minSpawnDistancePx,
       );
     }
+  });
+
+  it('rerolls every spawn between rounds (no fixed points)', () => {
+    const { send, lastSnapshot } = setup();
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const first = lastSnapshot()!.players.map((p) => `${p.x},${p.y}`);
+    vi.setSystemTime(lastSnapshot()!.round.endsAt + 1);
+    vi.advanceTimersByTime(100);
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const second = lastSnapshot()!.players.map((p) => `${p.x},${p.y}`);
+    expect(second).not.toEqual(first);
+  });
+
+  it('honors preferSpawn pins in debug mode; unwalkable pins fall back to the draw', () => {
+    const { send, lastSnapshot } = setup([['a', 'A', 'seeker']]);
+    const pin = adjacentFloorPair()[0];
+    send('b', { type: 'join', name: 'B', preferRole: 'hider', preferSpawn: pin });
+    send('c', { type: 'join', name: 'C', preferRole: 'hider', preferSpawn: { x: -50, y: -50 } });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const players = lastSnapshot()!.players;
+    const b = players.find((p) => p.id === 'b')!;
+    expect(b.x).toBe(pin.x);
+    expect(b.y).toBe(pin.y);
+    const c = players.find((p) => p.id === 'c')!;
+    expect(circleHitsWall(c.x, c.y, RULES.playerRadius)).toBe(false);
+  });
+
+  it('ignores preferSpawn when debug roles are off', () => {
+    const bus = new Bus();
+    const room = new Room('nodebug', bus, {});
+    rooms.push(room);
+    const out: ServerMessage[] = [];
+    bus.subscribe<RoomOutput>('room.nodebug.out', (o) => out.push(o.msg));
+    const send = (clientId: string, msg: RoomInput['msg']) =>
+      bus.publish<RoomInput>('room.nodebug.in', { clientId, msg });
+    const pin = adjacentFloorPair()[0];
+    send('a', { type: 'join', name: 'A', preferRole: 'seeker' });
+    send('b', { type: 'join', name: 'B', preferRole: 'hider', preferSpawn: pin });
+    send('a', { type: 'start' });
+    vi.advanceTimersByTime(100);
+    const snap = [...out].reverse().find((m): m is Snapshot => m.type === 'snapshot')!;
+    const b = snap.players.find((p) => p.id === 'b')!;
+    expect(Math.hypot(b.x - pin.x, b.y - pin.y)).toBeGreaterThan(1);
   });
 });
 
@@ -531,7 +585,7 @@ describe('blind / slow targeting', () => {
   it('blind whiffs out of range: no debuff, but the cooldown is still consumed', () => {
     const { send, lastSnapshot, outputs } = setup();
     startedRound(send, lastSnapshot);
-    // Spawns are >= 600px apart, far beyond the 150px blind range.
+    // Spawns are > 300px apart (10× capture range), far beyond the 150px blind range.
     send('b', { type: 'debug_skill', skill: 'blind' });
     send('b', { type: 'skill', slot: 'attack' });
     vi.advanceTimersByTime(100);
@@ -595,7 +649,8 @@ describe('teleport skills', () => {
   it('bond refuses to fire without a teammate in range (no cooldown burned)', () => {
     const { send, lastSnapshot } = setup();
     startedRound(send, lastSnapshot);
-    // b stays at its spawn, >= 600px from the seeker and any teammate spot.
+    // b stays at its spawn; this 2-player room has no teammate at all, so
+    // bond cannot fire (hider↔hider spawns are also > 300px apart when present).
     send('b', { type: 'debug_skill', skill: 'bond' });
     send('b', { type: 'skill', slot: 'attack' });
     vi.advanceTimersByTime(100);

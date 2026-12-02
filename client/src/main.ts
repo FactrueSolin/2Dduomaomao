@@ -345,8 +345,23 @@ function join(): void {
   joinRoom = room;
   const preferRole = params.get('role') as Role | null;
   const preferCombat = params.get('skill') as AttackSkill | null;
+  // Debug spawn pin (`spawn=x,y`): only DEBUG_ROLES servers honor it; used by
+  // the screenshot bots to keep their camera positions deterministic.
+  const spawnRaw = params.get('spawn');
+  let preferSpawn: { x: number; y: number } | undefined;
+  if (spawnRaw) {
+    const [sx, sy] = spawnRaw.split(',').map(Number);
+    if (Number.isFinite(sx) && Number.isFinite(sy)) preferSpawn = { x: sx, y: sy };
+  }
   const resume = loadSession(room);
-  net.connect(room, name, preferRole ?? undefined, preferCombat ?? undefined, resume ?? undefined);
+  net.connect(
+    room,
+    name,
+    preferRole ?? undefined,
+    preferCombat ?? undefined,
+    resume ?? undefined,
+    preferSpawn,
+  );
 }
 
 /** Create = join a freshly generated code; the server seats the first joiner

@@ -2,6 +2,7 @@ import type {
   AttackSkill,
   ClientMessage,
   GameEvent,
+  Point,
   Role,
   ServerMessage,
   Snapshot,
@@ -9,6 +10,11 @@ import type {
 
 /** Machine-readable fatal reason, derived from the protocol's error message. */
 export type ErrorCode = NonNullable<Extract<ServerMessage, { type: 'error' }>['code']>;
+
+/** Server port: defaults to 8080 (the default of server/src/main.ts PORT).
+ * Build-time knob so the screenshot suite can run when another local app owns
+ * 8080 — it starts vite with VITE_SERVER_PORT matching the server's PORT. */
+const SERVER_PORT: string = import.meta.env.VITE_SERVER_PORT ?? '8080';
 
 /**
  * WebSocket client. Receives the unfiltered full-room snapshot stream and
@@ -39,6 +45,7 @@ export class Net {
   private name = '';
   private preferRole?: Role;
   private preferCombat?: AttackSkill;
+  private preferSpawn?: Point;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
   /** True once a request can never succeed by retrying (server fatal error or
@@ -61,6 +68,7 @@ export class Net {
     preferRole?: Role,
     preferCombat?: AttackSkill,
     resume?: { playerId: string; token: string },
+    preferSpawn?: Point,
   ): void {
     // Tear down any previous socket first: its handlers must not fire into
     // this session (ghost seats / stale fatal flags), and a pending retry must
@@ -85,6 +93,7 @@ export class Net {
     this.name = name;
     this.preferRole = preferRole;
     this.preferCombat = preferCombat;
+    this.preferSpawn = preferSpawn;
     this.fatal = false;
     this.removed = false;
     this.attempts = 0;
@@ -102,7 +111,7 @@ export class Net {
 
   private open(): void {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${proto}://${location.hostname}:8080/ws?room=${encodeURIComponent(this.pendingRoom)}`;
+    const url = `${proto}://${location.hostname}:${SERVER_PORT}/ws?room=${encodeURIComponent(this.pendingRoom)}`;
     this.ws = new WebSocket(url);
     this.ws.onopen = () => {
       // Only request the seat here. `online` flips on welcome, so a rejected
@@ -112,6 +121,7 @@ export class Net {
         name: this.name,
         preferRole: this.preferRole,
         preferCombat: this.preferCombat,
+        preferSpawn: this.preferSpawn,
         resumeId: this.playerId || undefined,
         resumeToken: this.resumeToken || undefined,
       });

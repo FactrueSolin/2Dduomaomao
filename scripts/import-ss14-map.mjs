@@ -118,7 +118,6 @@ for (let start = 0; start < grid.length; start++) {
 }
 components.sort((a, b) => b.length - a.length);
 const main = components[0];
-const mainSet = new Set(main);
 
 // Unreachable pockets (sealed closets, solar-panel plating strips outside the
 // hull) would render as fake walkable floor; fold them into wall.
@@ -133,32 +132,8 @@ for (const comp of components.slice(1)) {
 let floorTotal = 0;
 for (const v of grid) if (v !== 0) floorTotal++;
 
-// --- spawns: seeker near the hub centroid, hiders spread by farthest-point --
-const centerOf = (i) => [(i % cols) + 0.5, Math.floor(i / cols) + 0.5];
-let cx = 0, cy = 0;
-for (const i of main) { cx += i % cols; cy += Math.floor(i / cols); }
-cx /= main.length; cy /= main.length;
-const normalFloor = main.filter((i) => grid[i] === 1);
-const dist2 = (i, x, y) => {
-  const [px, py] = centerOf(i);
-  return (px - x) ** 2 + (py - y) ** 2;
-};
-let seeker = normalFloor[0];
-for (const i of normalFloor) if (dist2(i, cx, cy) < dist2(seeker, cx, cy)) seeker = i;
-const hiders = [];
-const chosen = [seeker];
-for (let k = 0; k < 5; k++) {
-  let best = -1, bestScore = -1;
-  for (const i of normalFloor) {
-    let minD = Infinity;
-    for (const c of chosen) minD = Math.min(minD, dist2(i, ...centerOf(c)));
-    if (minD > bestScore) { bestScore = minD; best = i; }
-  }
-  hiders.push(best);
-  chosen.push(best);
-}
-const tileOf = (i) => [i % cols, Math.floor(i / cols)];
-const spawns = { seeker: tileOf(seeker), hiders: hiders.map(tileOf) };
+// Spawns are NOT baked into the map: each round draws random walkable tiles,
+// every hider > 10× capture range from the seeker (shared/src/spawn.ts).
 
 // --- report -----------------------------------------------------------------
 const counts = [0, 0, 0];
@@ -177,10 +152,6 @@ for (const comp of components.slice(1, 4)) {
   console.log(`  stray component bbox: x ${x0}..${x1}, y ${y0}..${y1}`);
 }
 console.log(`main coverage: ${(main.length / floorTotal * 100).toFixed(1)}% of floor`);
-console.log('spawns:', JSON.stringify(spawns));
-for (const h of hiders) {
-  if (!mainSet.has(h)) throw new Error('hider spawn outside main component');
-}
 if (main.length / floorTotal < 0.9) {
   throw new Error('main component covers <90% of floor — door carving insufficient');
 }
@@ -198,7 +169,6 @@ const body = `export const SALTERN = {
   cols: ${cols},
   rows: ${rows},
   grid: '${b64}',
-  spawns: ${JSON.stringify(spawns)},
 } as const;
 `;
 writeFileSync(OUT, header + body);
